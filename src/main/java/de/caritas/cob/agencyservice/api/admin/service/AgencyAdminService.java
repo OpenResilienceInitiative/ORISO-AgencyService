@@ -3,6 +3,7 @@ package de.caritas.cob.agencyservice.api.admin.service;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_DEFAULT_AGENCY;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_TEAM_AGENCY;
 import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.TEAM_AGENCY;
+import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.DEFAULT_AGENCY;
 import static java.util.Objects.nonNull;
 import static org.apache.commons.lang3.Validate.notNull;
 
@@ -394,6 +395,7 @@ public class AgencyAdminService {
     final var storedCaseSharingMode = ownCaseSharingMode(agency.getSettings());
     final var storedTeamAgency = agency.isTeamAgency();
     var updatedAgency = agencyRepository.save(mergeAgencies(agency, updateAgencyDTO));
+    alignTeamAgencyWithOwnCaseSharingMode(updatedAgency, storedCaseSharingMode);
     enrichWithAgencyTopicsIfTopicFeatureEnabled(updatedAgency);
     this.appointmentService.syncAgencyDataToAppointmentService(updatedAgency);
     agencyRepository.flush();
@@ -655,6 +657,39 @@ public class AgencyAdminService {
     caseSharingChangeRecorder.recordIfEffectiveModelChanged(
         agency.getId(), agency.getTenantId(), ownMode, storedTeamAgency, ownMode, isTeamAgency,
         AgencyCaseSharingChangeSource.AGENCY_TYPE);
+  }
+
+  /**
+   * ORISO-Frontend#2494: "Teamberatung" under Funktionszugriff is the only switch the admin offers
+   * for team counselling, but UserService decides a team case by the centre's type ({@code
+   * teamAgency}), and only the type change marks the counsellors and stamps the running cases. So
+   * choosing Teamberatung makes the centre a team centre, and leaving Teamberatung makes it a
+   * default centre again, through the same UserService call as {@link #changeAgencyType}. Any other
+   * change leaves the type alone: a legacy centre with both on keeps its type.
+   */
+  private void alignTeamAgencyWithOwnCaseSharingMode(
+      Agency agency, AgencyCaseSharingMode storedMode) {
+    var ownMode = ownCaseSharingMode(agency.getSettings());
+    if (ownMode == storedMode) {
+      return;
+    }
+    boolean team;
+    if (ownMode == AgencyCaseSharingMode.TEAM_COUNSELLING) {
+      team = true;
+    } else if (storedMode == AgencyCaseSharingMode.TEAM_COUNSELLING) {
+      team = false;
+    } else {
+      return;
+    }
+    if (team == agency.isTeamAgency()) {
+      return;
+    }
+    // UserService stamps the running cases with the pre-switch mode, which it still reads: this
+    // transaction has not committed the new one yet
+    userAdminService.adaptRelatedConsultantsForChange(
+        agency.getId(), (team ? TEAM_AGENCY : DEFAULT_AGENCY).getValue());
+    agency.setTeamAgency(team);
+    agencyRepository.save(agency);
   }
 
   /** The centre's own mode for the case sharing log; unreadable settings never fail a save. */
