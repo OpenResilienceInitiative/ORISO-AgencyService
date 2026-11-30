@@ -823,8 +823,78 @@ class AgencyAdminServiceTest {
     verify(caseSharingChangeRecorder).recordIfEffectiveModelChanged(
         agency.getId(), agency.getTenantId(),
         de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER, false,
-        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING, false,
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING, true,
         de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
+  }
+
+  private Agency agencyWithOwnMode(String mode, boolean teamAgency) {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    clearDataProtection(agency);
+    agency.setCounsellingRelations(null);
+    agency.setId(AGENCY_ID);
+    agency.setTeamAgency(teamAgency);
+    agency.setSettings(mode == null ? "{}" : "{\"caseSharingMode\":\"" + mode + "\"}");
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    ReflectionTestUtils.setField(agencyAdminService, "agencySettingsService", new AgencySettingsService());
+    return agency;
+  }
+
+  /** The agency as last saved: the update stores a merged copy, not the loaded entity. */
+  private Agency saveOwnMode(Agency agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode mode) {
+    agencyAdminService.updateAgency(AGENCY_ID, updateWithSettings(agency, new Settings().caseSharingMode(mode)));
+    verify(agencyRepository, org.mockito.Mockito.atLeastOnce()).save(agencyArgumentCaptor.capture());
+    return agencyArgumentCaptor.getValue();
+  }
+
+  @Test
+  void updateAgency_Should_makeTheCentreATeamCentre_When_TeamberatungIsChosen() {
+    var agency = agencyWithOwnMode("CASE_HANDOVER", false);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
+
+    verify(userAdminService).adaptRelatedConsultantsForChange(AGENCY_ID, "TEAM_AGENCY");
+    assertThat(saved.isTeamAgency(), is(true));
+  }
+
+  @Test
+  void updateAgency_Should_makeTheCentreADefaultCentre_When_TeamberatungIsLeft() {
+    var agency = agencyWithOwnMode("TEAM_COUNSELLING", true);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE);
+
+    verify(userAdminService).adaptRelatedConsultantsForChange(AGENCY_ID, "DEFAULT_AGENCY");
+    assertThat(saved.isTeamAgency(), is(false));
+  }
+
+  @Test
+  void updateAgency_Should_leaveTheType_When_TeamberatungIsNotInvolved() {
+    // a legacy centre with both on: choosing case handover again must not end its team cases
+    var agency = agencyWithOwnMode("NONE", true);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER);
+
+    verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+    assertThat(saved.isTeamAgency(), is(true));
+  }
+
+  @Test
+  void updateAgency_Should_leaveTheType_When_TheModeIsUnchanged() {
+    var agency = agencyWithOwnMode("TEAM_COUNSELLING", false);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
+
+    verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+  }
+
+  @Test
+  void updateAgency_Should_notCallUserService_When_TheCentreIsAlreadyATeamCentre() {
+    var agency = agencyWithOwnMode("CASE_HANDOVER", true);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
+
+    verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+    assertThat(saved.isTeamAgency(), is(true));
   }
 
   @Test
