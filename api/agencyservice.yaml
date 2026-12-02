@@ -75,6 +75,33 @@ paths:
           description: FORBIDDEN - no/invalid CSRF token
         500:
           description: INTERNAL SERVER ERROR - server encountered unexpected condition
+  /agencies/match:
+    post:
+      tags:
+        - agency-controller
+      summary: 'Returns the agencies of a topic (and postcode, when given) whose matching criteria hold
+        for the given answers (ADR-040). When none holds but the topic has agencies, all of them are
+        returned with fallback true. Nothing of the body is stored or logged. [Authorization: none]'
+      operationId: matchAgencies
+      requestBody:
+        content:
+          'application/json':
+            schema:
+              $ref: '#/components/schemas/AgencyMatchRequestDTO'
+        required: true
+      responses:
+        200:
+          description: OK - successful operation
+          content:
+            'application/json':
+              schema:
+                $ref: '#/components/schemas/AgencyMatchResponseDTO'
+        400:
+          description: BAD REQUEST - invalid/incomplete request or body object
+        403:
+          description: FORBIDDEN - no/invalid CSRF token
+        500:
+          description: INTERNAL SERVER ERROR - server encountered unexpected condition
   /agencies/by-tenant:
     get:
       tags:
@@ -251,6 +278,45 @@ paths:
 
 components:
   schemas:
+    AgencyMatchRequestDTO:
+      type: object
+      required:
+        - topicId
+      properties:
+        topicId:
+          type: integer
+          format: int32
+          example: 3
+        postcode:
+          type: string
+          example: "12345"
+        answers:
+          type: object
+          description: chosen option ids per question id
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        topicIds:
+          type: array
+          description: ticked topics
+          items:
+            type: integer
+            format: int64
+          example: [ 3, 7 ]
+    AgencyMatchResponseDTO:
+      type: object
+      required:
+        - agencies
+        - fallback
+      properties:
+        agencies:
+          type: array
+          items:
+            $ref: '#/components/schemas/FullAgencyResponseDTO'
+        fallback:
+          type: boolean
+          example: false
     AgencyResponseDTO:
       type: object
       properties:
