@@ -47,6 +47,12 @@ class EffectiveAgencySettingsResolverTest {
     assertThat(resolved.keySet()).containsAll(fields);
     for (String field : fields) {
       var value = resolved.get(field);
+      if ("featureMultipleSupervisorsEnabled".equals(field)) {
+        assertThat(value.getValue()).isEqualTo(parent && Boolean.TRUE.equals(own));
+        assertThat(value.getMode().getValue()).isEqualTo(parent ? "SUGGESTED" : "ENFORCED");
+        assertThat(value.getInherited()).isEqualTo(!parent || own == null);
+        continue;
+      }
       assertThat(value.getValue()).as(field).isEqualTo(expected);
       assertThat(value.getMode().getValue()).as(field).isEqualTo(mode.getValue());
       assertThat(value.getInherited()).as(field).isEqualTo(inherited);
@@ -54,7 +60,9 @@ class EffectiveAgencySettingsResolverTest {
     EffectiveAgencySettingsResolver.applyTo(settings, null, parents);
     for (String field : fields) {
       String suffix = Character.toUpperCase(field.charAt(0)) + field.substring(1);
-      assertThat(Settings.class.getMethod("get" + suffix).invoke(settings)).as(field).isEqualTo(expected);
+      assertThat(Settings.class.getMethod("get" + suffix).invoke(settings)).as(field)
+          .isEqualTo("featureMultipleSupervisorsEnabled".equals(field)
+              ? parent && Boolean.TRUE.equals(own) : expected);
     }
   }
 
@@ -149,7 +157,7 @@ class EffectiveAgencySettingsResolverTest {
           "featureAudioCallsTeamDiscussionsEnabled", "featureVoiceMessagesTeamDiscussionsEnabled",
           "featureThreadsTeamDiscussionsEnabled", "featureMediaUploadTeamDiscussionsEnabled",
           "featureMediaInlineDisplayTeamDiscussionsEnabled",
-          "featureMediaAiScanTeamDiscussionsEnabled", "featureTeamDiscussionAfterAcceptEnabled");
+          "featureMediaAiScanTeamDiscussionsEnabled", "featureTeamDiscussionAfterAcceptEnabled", "featureMultipleSupervisorsEnabled");
 
   /**
    * Shared flags deliberately not cascaded: the eight operational tenant-level flags (served as
@@ -233,7 +241,8 @@ class EffectiveAgencySettingsResolverTest {
       var agencyUnset = new Settings();
       set(traegerOn, flag, true);
       EffectiveAgencySettingsResolver.applyTo(agencyUnset, traegerOn);
-      assertThat(get(agencyUnset, flag)).as("%s: unset agency must inherit", flag).isTrue();
+      assertThat(get(agencyUnset, flag)).as("%s: agency unset", flag)
+          .isEqualTo(!"featureMultipleSupervisorsEnabled".equals(flag));
     }
   }
 
@@ -325,6 +334,15 @@ class EffectiveAgencySettingsResolverTest {
     "featureMediaAiScanTeamDiscussionsEnabled, null, true, true",
     "featureMediaAiScanTeamDiscussionsEnabled, null, false, false",
     "featureMediaAiScanTeamDiscussionsEnabled, null, null, null",
+    "featureMultipleSupervisorsEnabled, true, true, true",
+    "featureMultipleSupervisorsEnabled, true, false, false",
+    "featureMultipleSupervisorsEnabled, true, null, false",
+    "featureMultipleSupervisorsEnabled, false, true, false",
+    "featureMultipleSupervisorsEnabled, false, false, false",
+    "featureMultipleSupervisorsEnabled, false, null, false",
+    "featureMultipleSupervisorsEnabled, null, true, false",
+    "featureMultipleSupervisorsEnabled, null, false, false",
+    "featureMultipleSupervisorsEnabled, null, null, false",
     "featureTeamDiscussionAfterAcceptEnabled, true, true, true",
     "featureTeamDiscussionAfterAcceptEnabled, true, false, false",
     "featureTeamDiscussionAfterAcceptEnabled, true, null, true",
@@ -461,8 +479,8 @@ class EffectiveAgencySettingsResolverTest {
             agencySettings, traegerSettings, Map.of(flag, policy(value, "ENFORCED")));
 
         assertThat(get(agencySettings, flag))
-            .as("%s: Träger requirement %s must win", flag, value)
-            .isEqualTo(value);
+            .as("%s: Träger policy %s", flag, value)
+            .isEqualTo(value && !"featureMultipleSupervisorsEnabled".equals(flag));
       }
     }
   }
