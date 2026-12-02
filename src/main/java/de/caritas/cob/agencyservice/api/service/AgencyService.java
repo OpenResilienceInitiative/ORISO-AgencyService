@@ -188,6 +188,23 @@ public class AgencyService {
         operationalAgencies(agencies, ownTenant), ownTenant, mainTenant);
   }
 
+  /**
+   * Candidates of "Beratungsstelle waehlen" (ADR-040): the public topic search without consulting
+   * type, demographics or white spot; without a postcode it lists every agency of the topic.
+   */
+  public List<FullAgencyResponseDTO> getAgenciesForMatching(Optional<String> postCode,
+      int topicId) {
+    var agencySearch = buildAgencySearch(postCode, Optional.empty(), Optional.of(topicId),
+        Optional.empty(), Optional.empty(), Optional.empty());
+    var agencies = new ArrayList<>(findAgenciesWithTopic(agencySearch));
+    Collections.shuffle(agencies);
+    var ownTenant = requestTenantLookup(preloadPublicAgencyTenants(
+        agencies.stream().filter(agency -> !agency.isOffline())));
+    var mainTenant = requestMainTenantLookup();
+    return convertToFullAgencyResponses(
+        operationalAgencies(agencies, ownTenant), ownTenant, mainTenant);
+  }
+
   public List<Integer> getAgenciesTopics() {
     Map<Long, Boolean> tenantInactive = new HashMap<>();
     return agencyRepository.findAvailableAgencyTopics().stream()

@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -53,6 +54,10 @@ public class AgencyControllerAuthorizationIT {
 
   @MockitoBean
   private TopicEnrichmentService topicEnrichmentService;
+
+  @Autowired
+  private de.caritas.cob.agencyservice.api.repository.agencymatchingcriteria.AgencyMatchingCriteriaRepository
+      agencyMatchingCriteriaRepository;
 
   @Test
   public void getAgenciesTopics_Should_ReturnUnauthorizedAndCallNoMethods_When_noKeycloakAuthorizationIsPresent()
@@ -122,5 +127,54 @@ public class AgencyControllerAuthorizationIT {
 
     verify(this.agencyService, times(1))
         .getAgencies(any(), anyInt(), any(), any(), any(), any());
+  }
+
+  @Test
+  public void matchAgencies_Should_BePublicAndApplyStoredCriteria_When_noKeycloakAuthorizationIsPresent()
+      throws Exception {
+    when(agencyService.getAgenciesForMatching(java.util.Optional.empty(), 3)).thenReturn(List.of(
+        new de.caritas.cob.agencyservice.api.model.FullAgencyResponseDTO().id(901L),
+        new de.caritas.cob.agencyservice.api.model.FullAgencyResponseDTO().id(902L)));
+    agencyMatchingCriteriaRepository.save(
+        new de.caritas.cob.agencyservice.api.repository.agencymatchingcriteria.AgencyMatchingCriteria(
+            902L, "{\"match\":\"all\",\"rules\":[{\"kind\":\"topics\",\"topicIds\":[5]}]}",
+            java.time.LocalDateTime.now()));
+
+    try {
+      mvc.perform(post("/agencies/match")
+          .cookie(CSRF_COOKIE)
+          .header(CSRF_HEADER, CSRF_VALUE)
+          .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+          .content("{\"topicId\":3,\"answers\":{\"q-1\":[\"o-1\"]},\"topicIds\":[7]}"))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.fallback").value(false))
+          .andExpect(jsonPath("$.agencies", org.hamcrest.Matchers.hasSize(1)))
+          .andExpect(jsonPath("$.agencies[0].id").value(901));
+    } finally {
+      agencyMatchingCriteriaRepository.deleteById(902L);
+    }
+  }
+
+  @Test
+  public void matchAgencies_Should_ReturnForbidden_When_csrfTokenIsMissing() throws Exception {
+    mvc.perform(post("/agencies/match")
+        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+        .content("{\"topicId\":3}"))
+        .andExpect(status().isForbidden());
+
+    verifyNoInteractions(this.agencyService);
+  }
+
+  @Test
+  public void matchAgenciesInternal_Should_ReturnUnauthorized_When_noKeycloakAuthorizationIsPresent()
+      throws Exception {
+    mvc.perform(post("/internal/agencies/match")
+        .cookie(CSRF_COOKIE)
+        .header(CSRF_HEADER, CSRF_VALUE)
+        .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+        .content("{\"topicId\":3}"))
+        .andExpect(status().isUnauthorized());
+
+    verifyNoInteractions(this.agencyService);
   }
 }
