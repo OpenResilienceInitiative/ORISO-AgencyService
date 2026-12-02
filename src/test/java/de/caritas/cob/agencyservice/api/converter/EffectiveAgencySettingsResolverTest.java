@@ -43,7 +43,8 @@ class EffectiveAgencySettingsResolverTest {
       Settings.class.getMethod("set" + suffix, Boolean.class).invoke(settings, own);
       parents.put(field, new BooleanPermissionPolicy().value(parent).mode(mode));
     }
-    var resolved = EffectiveAgencySettingsResolver.resolvePolicies(settings, parents);
+    var served = newTraeger().featureMultipleSupervisorsEnabled(parent);
+    var resolved = EffectiveAgencySettingsResolver.resolvePolicies(settings, served, parents);
     assertThat(resolved.keySet()).containsAll(fields);
     for (String field : fields) {
       var value = resolved.get(field);
@@ -57,12 +58,25 @@ class EffectiveAgencySettingsResolverTest {
       assertThat(value.getMode().getValue()).as(field).isEqualTo(mode.getValue());
       assertThat(value.getInherited()).as(field).isEqualTo(inherited);
     }
-    EffectiveAgencySettingsResolver.applyTo(settings, null, parents);
+    EffectiveAgencySettingsResolver.applyTo(settings, served, parents);
     for (String field : fields) {
       String suffix = Character.toUpperCase(field.charAt(0)) + field.substring(1);
       assertThat(Settings.class.getMethod("get" + suffix).invoke(settings)).as(field)
           .isEqualTo("featureMultipleSupervisorsEnabled".equals(field)
               ? parent && Boolean.TRUE.equals(own) : expected);
+    }
+  }
+
+  @Test
+  void recommendationCannotReplaceExplicitTenantConsent() {
+    var field = "featureMultipleSupervisorsEnabled";
+    var policies = Map.of(field, policy(true, "SUGGESTED"));
+    for (Boolean consent : new Boolean[]{null, false, true}) {
+      var agency = new Settings().featureMultipleSupervisorsEnabled(true);
+      var tenant = newTraeger().featureMultipleSupervisorsEnabled(consent);
+      EffectiveAgencySettingsResolver.applyTo(agency, tenant, policies);
+      assertThat(agency.getFeatureMultipleSupervisorsEnabled()).isEqualTo(Boolean.TRUE.equals(consent));
+      assertThat(agency.getPermissionPolicies().get(field).getValue()).isEqualTo(Boolean.TRUE.equals(consent));
     }
   }
 

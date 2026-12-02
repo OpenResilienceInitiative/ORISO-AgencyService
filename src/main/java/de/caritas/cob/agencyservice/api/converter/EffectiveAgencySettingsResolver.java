@@ -101,8 +101,12 @@ public final class EffectiveAgencySettingsResolver {
         value = enforced ? parentValue : combine(parentValue, ownValue);
       }
       if (MULTIPLE.equals(field)) {
-        value = Boolean.TRUE.equals(parent.getValue()) && Boolean.TRUE.equals(ownValue);
-        enforced = !Boolean.TRUE.equals(parent.getValue());
+        // Suggestions can differ from the served setting; they never grant tenant consent.
+        boolean tenantAllows = parentSettings != null
+            && Boolean.TRUE.equals(parentSettings.getFeatureMultipleSupervisorsEnabled())
+            && !(enforced && !parent.getValue());
+        value = tenantAllows && Boolean.TRUE.equals(ownValue);
+        enforced = !tenantAllows;
       }
       resolved.put(field, new AgencyPermissionPolicy()
           .value(value)
