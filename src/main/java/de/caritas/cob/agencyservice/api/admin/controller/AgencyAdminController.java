@@ -1,5 +1,7 @@
 package de.caritas.cob.agencyservice.api.admin.controller;
 
+import de.caritas.cob.agencyservice.api.admin.service.matching.AgencyMatchingCriteriaAdminService;
+import de.caritas.cob.agencyservice.api.model.AgencyMatchingCriteriaDTO;
 import de.caritas.cob.agencyservice.api.admin.hallink.RootDTOBuilder;
 import de.caritas.cob.agencyservice.api.admin.service.AgencyAdminService;
 import de.caritas.cob.agencyservice.api.admin.service.agencyadmincontrol.AgencyAdminControlsFacade;
@@ -116,6 +118,7 @@ public class AgencyAdminController implements AgencyadminApi {
   private final @NonNull LegalAdminAccessGuard legalAdminAccessGuard;
   private final @NonNull AgencyIdAllocationService agencyIdAllocationService;
   private final @NonNull AgencyCaseSharingChangeQueryService agencyCaseSharingChangeQueryService;
+  private final @NonNull AgencyMatchingCriteriaAdminService agencyMatchingCriteriaAdminService;
 
   /**
    * Creates the root hal based navigation entity.
@@ -317,6 +320,18 @@ public class AgencyAdminController implements AgencyadminApi {
     return authentication != null
         && authentication.getAuthorities().stream()
             .anyMatch(granted -> authority.equals(granted.getAuthority()));
+  }
+
+  @Override
+  public ResponseEntity<AgencyMatchingCriteriaDTO> getAgencyMatchingCriteria(Long agencyId) {
+    return ResponseEntity.ok(agencyMatchingCriteriaAdminService.getCriteria(agencyId));
+  }
+
+  @Override
+  public ResponseEntity<AgencyMatchingCriteriaDTO> updateAgencyMatchingCriteria(Long agencyId,
+      AgencyMatchingCriteriaDTO agencyMatchingCriteriaDTO) {
+    return ResponseEntity.ok(
+        agencyMatchingCriteriaAdminService.updateCriteria(agencyId, agencyMatchingCriteriaDTO));
   }
 
   @Override

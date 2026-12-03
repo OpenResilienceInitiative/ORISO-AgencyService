@@ -127,4 +127,7 @@
   <!-- ORISO-Frontend#2494: append-only log of changes of a centre's effective case sharing model,
        shown in the Admin "Logs" area. No update or delete path. -->
   <include file="db/changelog/changeset/0043_agency_case_sharing_change/0043_changeSet.xml"/>
+
+  <!-- ADR-040: per-centre matching criteria for "Beratungsstelle waehlen". -->
+  <include file="db/changelog/changeset/0044_agency_matching_criteria/0044_changeSet.xml"/>
 </databaseChangeLog>

@@ -120,6 +120,75 @@ paths:
           description: INTERNAL SERVER ERROR - server encountered unexpected condition
       security:
         - Bearer: [ ]
+  /agencyadmin/agencies/{agencyId}/matching:
+    get:
+      tags:
+        - admin-agency-controller
+      summary: 'Returns the matching criteria of an agency, or an empty "all" rule set when none are stored (ADR-040) [Authorization: Role: agency-admin, restricted-agency-admin of the agency]'
+      operationId: getAgencyMatchingCriteria
+      parameters:
+        - name: agencyId
+          in: path
+          description: Agency ID
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        200:
+          description: OK - criteria returned
+          content:
+            'application/json':
+              schema:
+                $ref: '#/components/schemas/AgencyMatchingCriteriaDTO'
+        401:
+          description: UNAUTHORIZED - no/invalid role/authorization
+        403:
+          description: FORBIDDEN - the agency belongs to another tenant or is not administered by the caller
+        404:
+          description: NOT FOUND - agency not found
+        500:
+          description: INTERNAL SERVER ERROR - server encountered unexpected condition
+      security:
+        - Bearer: [ ]
+    put:
+      tags:
+        - admin-agency-controller
+      summary: 'Replaces the matching criteria of an agency (ADR-040) [Authorization: Role: agency-admin, restricted-agency-admin of the agency]'
+      operationId: updateAgencyMatchingCriteria
+      parameters:
+        - name: agencyId
+          in: path
+          description: Agency ID
+          required: true
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        content:
+          'application/json':
+            schema:
+              $ref: '#/components/schemas/AgencyMatchingCriteriaDTO'
+        required: true
+      responses:
+        200:
+          description: OK - criteria stored
+          content:
+            'application/json':
+              schema:
+                $ref: '#/components/schemas/AgencyMatchingCriteriaDTO'
+        400:
+          description: BAD REQUEST - invalid criteria
+        401:
+          description: UNAUTHORIZED - no/invalid role/authorization
+        403:
+          description: FORBIDDEN - the agency belongs to another tenant or is not administered by the caller
+        404:
+          description: NOT FOUND - agency not found
+        500:
+          description: INTERNAL SERVER ERROR - server encountered unexpected condition
+      security:
+        - Bearer: [ ]
   /agencyadmin/agencies/{agencyId}/status:
     get:
       tags:
@@ -1728,6 +1797,51 @@ paths:
         - Bearer: [ ]
 components:
   schemas:
+    AgencyMatchingCriteriaDTO:
+      type: object
+      required:
+        - match
+        - rules
+      properties:
+        match:
+          type: string
+          enum: [ all, any ]
+          example: all
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgencyMatchingRuleDTO'
+    AgencyMatchingRuleDTO:
+      type: object
+      description: 'kind "answer" uses stepId, questionId, questionVersion and optionIds; kind "topics" uses topicIds'
+      required:
+        - kind
+      properties:
+        kind:
+          type: string
+          enum: [ answer, topics ]
+          example: answer
+        stepId:
+          type: string
+          example: "s-reason"
+        questionId:
+          type: string
+          example: "q-reason"
+        questionVersion:
+          type: integer
+          format: int32
+          example: 2
+        optionIds:
+          type: array
+          items:
+            type: string
+          example: [ "o-relatives" ]
+        topicIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          example: [ 5 ]
     AgencyDeletionResultDTO:
       type: object
       required: [ complete, invites, adviceSeekers, keptAdviceSeekerSessions, openEnquiries,

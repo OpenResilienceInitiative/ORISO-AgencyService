@@ -53,6 +53,10 @@ class AgencyAdminControllerLegalTextTest {
   private de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeQueryService
       agencyCaseSharingChangeQueryService;
 
+  @Mock
+  private de.caritas.cob.agencyservice.api.admin.service.matching.AgencyMatchingCriteriaAdminService
+      agencyMatchingCriteriaAdminService;
+
   @Mock private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftService agencyLegalDraftService;
   @Mock
   private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalProposalFacade
