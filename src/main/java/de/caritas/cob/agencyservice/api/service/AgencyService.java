@@ -501,7 +501,7 @@ public class AgencyService {
     if (tenant == null) {
       throw new TenantService.MissingOperationalTenantException();
     }
-    return Boolean.FALSE.equals(tenant.getActive());
+    return TenantService.isUnavailable(tenant);
   }
 
   private RestrictedTenantDTO getTenantDataRelevantForFeatureToggles(Agency agency) {
