@@ -152,7 +152,16 @@ public class TenantService {
     if (tenant == null) {
       throw new MissingOperationalTenantException();
     }
-    return Boolean.FALSE.equals(tenant.getActive());
+    return isUnavailable(tenant);
+  }
+
+  /**
+   * A Träger is not offered to askers while its own admin paused it or while it still waits for
+   * the platform operator's approval after onboarding (T-W12). A missing flag (older
+   * TenantService) counts as available.
+   */
+  public static boolean isUnavailable(RestrictedTenantDTO tenant) {
+    return Boolean.FALSE.equals(tenant.getActive()) || Boolean.FALSE.equals(tenant.getApproved());
   }
 
   /** A completed remote read without metadata is unavailable authority, not a programming fault. */

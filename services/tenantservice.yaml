@@ -2327,6 +2327,9 @@ components:
         active:
           type: boolean
           description: Operational status of this Träger. Existing and new tenants start active; omission on update preserves the stored status. Only the matching Träger-admin may change status after creation. Independent of legal agreement state.
+        approved:
+          type: boolean
+          description: 'Platform approval of this Träger (T-W12). False while a Träger from public onboarding waits for the platform administrator; missing from older TenantService releases.'
         id:
           type: integer
           format: int64
