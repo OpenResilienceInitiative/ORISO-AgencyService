@@ -39,7 +39,7 @@ jobs:
       uses: actions/checkout@v6
       with:
         repository: OpenResilienceInitiative/ORISO-TenantService
-        ref: ${{ github.event_name == 'pull_request' && 'c8f620d9372e54cd032418c13ad8e1f05b702ec8' || 'dev' }}
+        ref: ${{ github.event_name == 'pull_request' && '6e59d6458f09001b4f85e3a44e65d50729f7df9f' || 'dev' }}
         path: .providers/tenant
 
     - name: Checkout UserService provider
