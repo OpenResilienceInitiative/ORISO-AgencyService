@@ -99,4 +99,29 @@ class AgencyAdminControllerDepartmentImprintTest {
     assertThat(response.getBody().getPublicationStatus())
         .isEqualTo(DepartmentImprintResponseDTO.PublicationStatusEnum.DRAFT);
   }
+
+  @Test
+  void getDepartmentImprint_Should_mapThePendingDraftFlagAndItsTimestamp() {
+    when(departmentImprintService.getDepartmentImprint(7L, 42L))
+        .thenReturn(
+            new DepartmentImprintView(
+                "{\"de\":\"<p>entwurf</p>\"}",
+                PublicationStatus.PUBLISHED,
+                true,
+                java.time.LocalDateTime.of(2026, 12, 4, 10, 15, 30)));
+
+    var body = controller.getDepartmentImprint(7L, 42L).getBody();
+
+    assertThat(body).isNotNull();
+    assertThat(body.getHasDraft()).isTrue();
+    assertThat(body.getDraftSavedAt()).isEqualTo("2026-12-04T10:15:30");
+  }
+
+  @Test
+  void discardDepartmentImprintDraft_Should_delegate_andAnswer204() {
+    var response = controller.discardDepartmentImprintDraft(7L, 42L);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+    org.mockito.Mockito.verify(departmentImprintService).discardDepartmentImprintDraft(7L, 42L);
+  }
 }

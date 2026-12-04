@@ -122,22 +122,138 @@ class DepartmentImprintServiceTest {
   }
 
   @Test
-  void draftSave_Should_keepSharedLink_And_parkDraftInline_When_departmentReferencesOne() {
+  void draftSave_Should_keepSharedLink_And_parkDraftInDraftColumn_When_departmentReferencesOne() {
     when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
     var department = existingDepartment();
     var referenced = sharedImprint();
     department.setImprint(referenced);
 
-    var status = service.publishDepartmentImprint(7L, 42L, Map.of("de", "<p>entwurf</p>"), false);
-
-    assertThat(status).isEqualTo(PublicationStatus.DRAFT);
+    service.publishDepartmentImprint(7L, 42L, Map.of("de", "<p>entwurf</p>"), false);
 
     var saved = ArgumentCaptor.forClass(AgencyTopic.class);
     verify(agencyTopicRepository).save(saved.capture());
     assertThat(saved.getValue().getImprint()).as("draft must not unshare").isSameAs(referenced);
-    assertThat(saved.getValue().getContentImprint()).contains("entwurf");
-    assertThat(saved.getValue().getPublicationStatusImprint()).isEqualTo(PublicationStatus.DRAFT);
+    assertThat(saved.getValue().getContentImprintDraft()).contains("entwurf");
+    assertThat(saved.getValue().getContentImprint()).isNull();
     assertThat(referenced.getContent()).isEqualTo("{\"de\":\"<p>alt</p>\"}");
+  }
+
+  @Test
+  void draftSave_Should_keepThePublishedImprintLive_When_theDepartmentIsPublished() {
+    // ORISO-Admin#1724: a draft on a published Fachbereich imprint must not take it offline, lose
+    // its wording or close its version.
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setId(4711L);
+    department.setContentImprint("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatusImprint(PublicationStatus.PUBLISHED);
+
+    var status = service.publishDepartmentImprint(7L, 42L, Map.of("de", "<p>entwurf</p>"), false);
+
+    assertThat(status).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getPublicationStatusImprint()).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getContentImprint()).isEqualTo("{\"de\":\"<p>live</p>\"}");
+    assertThat(department.getContentImprintDraft()).contains("entwurf");
+    assertThat(department.getImprintDraftSavedAt()).isNotNull();
+    verifyNoInteractions(legalTextVersionService);
+  }
+
+  @Test
+  void publish_Should_promoteTheDraft_And_clearIt() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setId(4711L);
+    department.setContentImprint("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatusImprint(PublicationStatus.PUBLISHED);
+    department.setContentImprintDraft("{\"de\":\"<p>entwurf</p>\"}");
+    department.setImprintDraftSavedAt(java.time.LocalDateTime.now());
+
+    service.publishDepartmentImprint(7L, 42L, Map.of("de", "<p>neu</p>"), true);
+
+    assertThat(department.getContentImprint()).contains("neu");
+    assertThat(department.getContentImprintDraft()).isNull();
+    assertThat(department.getImprintDraftSavedAt()).isNull();
+    verify(legalTextVersionService)
+        .recordPublication(
+            eq(LegalTextLevel.DEPARTMENT),
+            eq(4711L),
+            eq(LegalTextKind.IMPRINT),
+            any(),
+            anyString(),
+            org.mockito.ArgumentMatchers.isNull());
+  }
+
+  @Test
+  void read_Should_returnTheDraft_withFlag_When_aPublishedDepartmentHasOne() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    var department = existingDepartment();
+    var savedAt = java.time.LocalDateTime.of(2026, 12, 4, 10, 15, 30);
+    department.setContentImprint("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatusImprint(PublicationStatus.PUBLISHED);
+    department.setContentImprintDraft("{\"de\":\"<p>entwurf</p>\"}");
+    department.setImprintDraftSavedAt(savedAt);
+
+    var view = service.getDepartmentImprint(7L, 42L);
+
+    assertThat(view.content()).isEqualTo("{\"de\":\"<p>entwurf</p>\"}");
+    assertThat(view.publicationStatus()).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(view.hasDraft()).isTrue();
+    assertThat(view.draftSavedAt()).isEqualTo(savedAt);
+  }
+
+  @Test
+  void read_Should_flagNoDraft_When_onlyThePublishedTextExists() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    var department = existingDepartment();
+    department.setContentImprint("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatusImprint(PublicationStatus.PUBLISHED);
+
+    var view = service.getDepartmentImprint(7L, 42L);
+
+    assertThat(view.hasDraft()).isFalse();
+    assertThat(view.draftSavedAt()).isNull();
+  }
+
+  @Test
+  void discardDraft_Should_clearOnlyTheDraft() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setContentImprint("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatusImprint(PublicationStatus.PUBLISHED);
+    department.setContentImprintDraft("{\"de\":\"<p>entwurf</p>\"}");
+    department.setImprintDraftSavedAt(java.time.LocalDateTime.now());
+
+    service.discardDepartmentImprintDraft(7L, 42L);
+
+    assertThat(department.getContentImprintDraft()).isNull();
+    assertThat(department.getImprintDraftSavedAt()).isNull();
+    assertThat(department.getContentImprint()).isEqualTo("{\"de\":\"<p>live</p>\"}");
+    assertThat(department.getPublicationStatusImprint()).isEqualTo(PublicationStatus.PUBLISHED);
+    verify(agencyTopicRepository).save(department);
+    verifyNoInteractions(legalTextVersionService);
+  }
+
+  @Test
+  void discardDraft_Should_clearALegacyInlineDraft_When_nothingIsPublished() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setContentImprint("{\"de\":\"<p>alter entwurf</p>\"}");
+    department.setPublicationStatusImprint(PublicationStatus.DRAFT);
+
+    service.discardDepartmentImprintDraft(7L, 42L);
+
+    assertThat(department.getContentImprint()).isNull();
+  }
+
+  @Test
+  void discardDraft_Should_throwAccessDenied_When_restrictedAdminDoesNotOwnTheAgency() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(true);
+    when(authenticatedUser.requireUserId()).thenReturn("admin-1");
+    when(userAdminService.getAdminUserAgencyIds("admin-1")).thenReturn(List.of(99L));
+
+    assertThatExceptionOfType(AgencyAccessDeniedException.class)
+        .isThrownBy(() -> service.discardDepartmentImprintDraft(7L, 42L));
+    verify(agencyTopicRepository, never()).save(any());
   }
 
   @Test
@@ -178,6 +294,7 @@ class DepartmentImprintServiceTest {
 
     assertThat(view.content()).isEqualTo("{\"de\":\"<p>entwurf</p>\"}");
     assertThat(view.publicationStatus()).isEqualTo(PublicationStatus.DRAFT);
+    assertThat(view.hasDraft()).as("a legacy inline draft is still a draft").isTrue();
   }
 
   @Test
@@ -411,19 +528,19 @@ class DepartmentImprintServiceTest {
   }
 
   @Test
-  void publish_Should_overwriteContent_andFlipPublishedBackToDraft_When_republishedAsDraft() {
+  void draftAfterPublish_Should_keepThePublishedWording() {
     when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
     var department = existingDepartment();
 
     service.publishDepartmentImprint(7L, 42L, Map.of("de", "<p>final</p>"), true);
     assertThat(department.getPublicationStatusImprint()).isEqualTo(PublicationStatus.PUBLISHED);
 
-    // a second call as draft overwrites the content and reverts the status
     var status = service.publishDepartmentImprint(7L, 42L, Map.of("de", "<p>revised</p>"), false);
 
-    assertThat(status).isEqualTo(PublicationStatus.DRAFT);
-    assertThat(department.getPublicationStatusImprint()).isEqualTo(PublicationStatus.DRAFT);
-    assertThat(department.getContentImprint()).contains("revised").doesNotContain("final");
+    assertThat(status).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getPublicationStatusImprint()).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getContentImprint()).contains("final").doesNotContain("revised");
+    assertThat(department.getContentImprintDraft()).contains("revised");
   }
 
   @Test

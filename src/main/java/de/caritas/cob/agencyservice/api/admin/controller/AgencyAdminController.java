@@ -474,8 +474,20 @@ public class AgencyAdminController implements AgencyadminApi {
             .consentText(view.consentText())
             .publicationStatus(
                 DepartmentDataProtectionContentDTO.PublicationStatusEnum.fromValue(
-                    view.publicationStatus().name()));
+                    view.publicationStatus().name()))
+            .hasDraft(view.hasDraft())
+            .draftSavedAt(formatVersionTimestamp(view.draftSavedAt()));
     return ResponseEntity.ok(response);
+  }
+
+  /**
+   * Discards a department's pending data privacy policy draft (ORISO-Admin#1724). The published
+   * text and its history are untouched; same agency/tenant scoping as the publish endpoint.
+   */
+  @Override
+  public ResponseEntity<Void> discardDepartmentDataProtectionDraft(Long agencyId, Long topicId) {
+    departmentDataProtectionService.discardDepartmentDataPrivacyDraft(agencyId, topicId);
+    return ResponseEntity.noContent().build();
   }
 
   @Override
@@ -513,8 +525,20 @@ public class AgencyAdminController implements AgencyadminApi {
             .content(view.content())
             .publicationStatus(
                 DepartmentImprintContentDTO.PublicationStatusEnum.fromValue(
-                    view.publicationStatus().name()));
+                    view.publicationStatus().name()))
+            .hasDraft(view.hasDraft())
+            .draftSavedAt(formatVersionTimestamp(view.draftSavedAt()));
     return ResponseEntity.ok(response);
+  }
+
+  /**
+   * Discards a department's pending imprint draft (ORISO-Admin#1724). The published imprint and its
+   * history are untouched; same agency/tenant scoping as the publish endpoint.
+   */
+  @Override
+  public ResponseEntity<Void> discardDepartmentImprintDraft(Long agencyId, Long topicId) {
+    departmentImprintService.discardDepartmentImprintDraft(agencyId, topicId);
+    return ResponseEntity.noContent().build();
   }
 
   /**
