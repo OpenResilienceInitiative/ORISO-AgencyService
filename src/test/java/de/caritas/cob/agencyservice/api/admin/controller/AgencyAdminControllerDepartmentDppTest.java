@@ -50,6 +50,9 @@ class AgencyAdminControllerDepartmentDppTest {
 
   @Mock private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftService agencyLegalDraftService;
   @Mock
+  private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftPublicationService
+      agencyLegalDraftPublicationService;
+  @Mock
   private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalProposalFacade
       agencyLegalProposalFacade;
 
@@ -105,5 +108,47 @@ class AgencyAdminControllerDepartmentDppTest {
 
     assertThat(response.getBody().getPublicationStatus())
         .isEqualTo(DepartmentDataProtectionResponseDTO.PublicationStatusEnum.DRAFT);
+  }
+
+  @Test
+  void getDepartmentDataProtection_Should_mapThePendingDraftFlagAndItsTimestamp() {
+    when(departmentDataProtectionService.getDepartmentDataPrivacy(7L, 42L))
+        .thenReturn(
+            new DepartmentDataProtectionView(
+                "{\"de\":\"<p>entwurf</p>\"}",
+                null,
+                PublicationStatus.PUBLISHED,
+                true,
+                java.time.LocalDateTime.of(2026, 12, 4, 10, 15, 30)));
+
+    var body = controller.getDepartmentDataProtection(7L, 42L).getBody();
+
+    assertThat(body).isNotNull();
+    assertThat(body.getPublicationStatus())
+        .isEqualTo(DepartmentDataProtectionContentDTO.PublicationStatusEnum.PUBLISHED);
+    assertThat(body.getHasDraft()).isTrue();
+    assertThat(body.getDraftSavedAt()).isEqualTo("2026-12-04T10:15:30");
+  }
+
+  @Test
+  void getDepartmentDataProtection_Should_reportNoDraft_When_noneIsPending() {
+    when(departmentDataProtectionService.getDepartmentDataPrivacy(7L, 42L))
+        .thenReturn(
+            new DepartmentDataProtectionView(
+                "{\"de\":\"<p>x</p>\"}", null, PublicationStatus.PUBLISHED));
+
+    var body = controller.getDepartmentDataProtection(7L, 42L).getBody();
+
+    assertThat(body.getHasDraft()).isFalse();
+    assertThat(body.getDraftSavedAt()).isNull();
+  }
+
+  @Test
+  void discardDepartmentDataProtectionDraft_Should_delegate_andAnswer204() {
+    var response = controller.discardDepartmentDataProtectionDraft(7L, 42L);
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NO_CONTENT);
+    org.mockito.Mockito.verify(departmentDataProtectionService)
+        .discardDepartmentDataPrivacyDraft(7L, 42L);
   }
 }

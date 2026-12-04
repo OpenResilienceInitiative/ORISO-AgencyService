@@ -98,6 +98,71 @@ class AgencyLegalProposalFacadeTest {
     verify(proposalService).deliver(any(), org.mockito.ArgumentMatchers.eq(text));
   }
 
+
+  @Test
+  void adoptPassesTheReplacedFachbereicheAndReportsThemOnTheDraft() {
+    var agency =
+        de.caritas.cob.agencyservice.api.repository.agency.Agency.builder()
+            .id(7L)
+            .name("BS")
+            .consultingTypeId(1)
+            .createDate(LocalDateTime.now())
+            .updateDate(LocalDateTime.now())
+            .agencyTopics(List.of())
+            .build();
+    when(agencyRepository.findByIdIn(List.of(7L))).thenReturn(List.of(agency));
+    var proposal =
+        de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalProposal.builder()
+            .id(5L)
+            .version(1L)
+            .recipientAgencyId(7L)
+            .tenantId(1L)
+            .kind(LegalTextKind.DPP)
+            .distributionId("d")
+            .audience(AgencyLegalProposalAudience.SELECTED)
+            .source(AgencyLegalProposalSource.DRAFT)
+            .sourceRevision("1:1")
+            .content("{\"de\":\"x\"}")
+            .status(de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalProposalStatus.ADOPTED)
+            .createdAt(LocalDateTime.now())
+            .build();
+    var draft =
+        de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalDraft.builder()
+            .rowId("row")
+            .version(0L)
+            .agencyId(7L)
+            .kind(LegalTextKind.DPP)
+            .content("{\"de\":\"x\"}")
+            .savedAt(LocalDateTime.now())
+            .originProposalId(5L)
+            .replaceTopicIds("4,9")
+            .build();
+    when(proposalService.adopt(
+            7L,
+            5L,
+            de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalProposalAdoptionMode
+                .CREATE_IF_EMPTY,
+            "5:0",
+            null,
+            Set.of(4L, 9L),
+            "admin"))
+        .thenReturn(
+            new AgencyLegalProposalService.AdoptionResult(draft, proposal, java.util.Optional.empty()));
+
+    var dto =
+        facade.adopt(
+            7L,
+            5L,
+            new de.caritas.cob.agencyservice.api.model.AgencyLegalProposalAdoptRequestDTO()
+                .mode(
+                    de.caritas.cob.agencyservice.api.model.AgencyLegalProposalAdoptRequestDTO.ModeEnum
+                        .CREATE_IF_EMPTY)
+                .expectedProposalRevision("5:0")
+                .replaceTopicIds(List.of(9L, 4L)));
+
+    assertThat(dto.getDraft().getReplaceTopicIds()).containsExactly(4L, 9L);
+  }
+
   private AgencyLegalProposalDistributionRequestDTO request(Long tenantId) {
     return new AgencyLegalProposalDistributionRequestDTO()
         .requestKey("k")

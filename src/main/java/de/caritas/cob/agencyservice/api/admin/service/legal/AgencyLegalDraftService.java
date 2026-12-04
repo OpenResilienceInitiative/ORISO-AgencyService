@@ -137,7 +137,8 @@ public class AgencyLegalDraftService {
         readLanguageMap(draft.getConsentText()),
         DraftRevision.format(draft.getRowId(), draft.getVersion()),
         draft.getSavedAt(),
-        draft.getOriginProposalId());
+        draft.getOriginProposalId(),
+        AgencyLegalProposalService.replaceTopicIds(draft));
   }
 
   private Map<String, String> readLanguageMap(String json) {

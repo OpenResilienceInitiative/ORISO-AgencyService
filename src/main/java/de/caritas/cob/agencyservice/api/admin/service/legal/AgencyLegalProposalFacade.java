@@ -142,6 +142,9 @@ public class AgencyLegalProposalFacade {
             AgencyLegalProposalAdoptionMode.valueOf(request.getMode().getValue()),
             request.getExpectedProposalRevision(),
             request.getExpectedDraftRevision(),
+            request.getReplaceTopicIds() == null
+                ? java.util.Set.of()
+                : new LinkedHashSet<>(request.getReplaceTopicIds()),
             authenticatedUser.getUserId());
     var dto =
         new AgencyLegalProposalAdoptionDTO()
@@ -289,7 +292,8 @@ public class AgencyLegalProposalFacade {
         .consentText(read(draft.getConsentText()))
         .revision(AgencyLegalProposalService.draftRevision(draft))
         .savedAt(format(draft.getSavedAt()))
-        .originProposalId(draft.getOriginProposalId());
+        .originProposalId(draft.getOriginProposalId())
+        .replaceTopicIds(new ArrayList<>(AgencyLegalProposalService.replaceTopicIds(draft)));
   }
 
   private AgencyLegalDraftArchiveDTO archiveDto(AgencyLegalDraftArchive archive) {

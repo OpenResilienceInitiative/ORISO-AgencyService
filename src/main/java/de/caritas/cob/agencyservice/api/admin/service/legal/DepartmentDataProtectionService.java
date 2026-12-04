@@ -21,6 +21,7 @@ import de.caritas.cob.agencyservice.api.tenant.TenantContext;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.api.validation.InputSanitizer;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -60,11 +61,14 @@ public class DepartmentDataProtectionService {
   private final @NonNull ConsentTextService consentTextService;
 
   /**
-   * Sanitises and stores the department's DPP for the given agency × topic. When {@code publish} is
-   * true the department is marked {@link PublicationStatus#PUBLISHED}, otherwise it is kept as a
-   * {@link PublicationStatus#DRAFT} (draft-save).
+   * Sanitises and stores the department's DPP for the given agency × topic.
    *
-   * @return the resulting publication status
+   * <p>{@code publish=true} makes the text the department's published policy, promotes and clears
+   * any pending draft and records a version. {@code publish=false} only stores a draft next to the
+   * published text (ORISO-Admin#1724): what the public is served, the published wording and the
+   * version history stay exactly as they were.
+   *
+   * @return the department's publication status afterwards — a draft-save leaves it unchanged
    */
   @Transactional
   public PublicationStatus publishDepartmentDataPrivacy(
@@ -86,50 +90,83 @@ public class DepartmentDataProtectionService {
     // ADR-021 decision 2: validated BEFORE anything is written, so a consent text missing the
     // mandatory token leaves the stored document untouched instead of half-updating it.
     // "Absent keeps": an Admin build that predates this field must not wipe the Träger's sentence
-    // by publishing a policy body (see ConsentTextService#resolveForUpdate).
+    // by publishing a policy body (see ConsentTextService#resolveForUpdate). The sentence kept is
+    // the one the admin is editing — the draft's when there is one.
     var sanitizedConsent =
-        consentTextService.resolveForUpdate(department.getConsentText(), consentText, publish);
-    final var wasPublished = department.getPublicationStatus() == PublicationStatus.PUBLISHED;
-    final var status = publish ? PublicationStatus.PUBLISHED : PublicationStatus.DRAFT;
+        consentTextService.resolveForUpdate(editableConsentText(department), consentText, publish);
+    var now = LocalDateTime.now();
+
+    if (!publish) {
+      // ORISO-Admin#1724: a draft is stored beside the published text, never in it. Overwriting
+      // the published column and flipping the status to DRAFT used to take a live policy offline
+      // (the public fell through to the agency/Träger text) and lose its wording. The reference
+      // to a shared object is kept as well, so the public keeps resolving the inherited text.
+      department.setContentDppDraft(sanitizedJson);
+      department.setConsentTextDraft(sanitizedConsent);
+      department.setDppDraftSavedAt(now.truncatedTo(ChronoUnit.MICROS));
+      department.setUpdateDate(now);
+      agencyTopicRepository.save(department);
+      // ADR-021 decision 3: a draft-save writes no version and closes none — that is the #212
+      // distinction update_date could never make.
+      return publicStatus(department);
+    }
 
     // ADR-014 amendment 2026-07-28: never write through to the referenced shared object. The 0026
     // backfill merged byte-identical departments onto one row, so writing through would silently
     // republish every sibling Fachbereich. Publishing means "this department leaves the shared
-    // text": the reference is dropped and the text becomes the department's own. A draft keeps the
-    // reference, so the public still resolves the inherited text until the admin publishes.
-    if (publish) {
-      department.setDpp(null);
-    }
+    // text": the reference is dropped and the text becomes the department's own.
+    department.setDpp(null);
     department.setContentDpp(sanitizedJson);
     department.setConsentText(sanitizedConsent);
-    department.setPublicationStatus(status);
-    department.setUpdateDate(LocalDateTime.now());
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+    clearDraft(department);
+    department.setUpdateDate(now);
     agencyTopicRepository.save(department);
 
-    // ADR-021 decision 3: only a real publish snapshots the wording. A draft-save deliberately
-    // writes no version — that is the #212 distinction update_date could never make.
-    if (publish) {
-      legalTextVersionService.recordPublication(
-          LegalTextLevel.DEPARTMENT,
-          department.getId(),
-          LegalTextKind.DPP,
-          department.getAgency() == null ? null : department.getAgency().getTenantId(),
-          sanitizedJson,
-          sanitizedConsent);
-    } else if (wasPublished) {
-      // Withdrawing a published policy back to DRAFT is not a new version, but the old one has
-      // stopped applying — leaving it open would have the history claim it is still in force.
-      legalTextVersionService.supersedeCurrent(
-          LegalTextLevel.DEPARTMENT, department.getId(), LegalTextKind.DPP);
-    }
+    // ADR-021 decision 3: only a real publish snapshots the wording.
+    legalTextVersionService.recordPublication(
+        LegalTextLevel.DEPARTMENT,
+        department.getId(),
+        LegalTextKind.DPP,
+        department.getAgency() == null ? null : department.getAgency().getTenantId(),
+        sanitizedJson,
+        sanitizedConsent);
 
-    return status;
+    return PublicationStatus.PUBLISHED;
   }
 
   /**
-   * Reads the department's stored DPP (content + status) to prefill the admin editor. Same
-   * authorisation as the write path: restricted admins scoped to their own agencies plus the
-   * cross-tenant guard.
+   * Discards the department's pending DPP draft. The published text, its status and its version
+   * history are untouched; discarding when there is no draft is a no-op.
+   *
+   * <p>A draft saved before the draft columns existed sits inline with status {@code DRAFT} (see
+   * {@link #hasLegacyInlineDraft}); it never reached the public, so it is cleared as well. A {@code
+   * 0026} backfill leftover is not a draft and stays.
+   */
+  @Transactional
+  public void discardDepartmentDataPrivacyDraft(Long agencyId, Long topicId) {
+    assertRestrictedAdminOwnsAgency(agencyId);
+
+    AgencyTopic department =
+        agencyTopicRepository
+            .findByAgency_IdAndTopicId(agencyId, topicId)
+            .orElseThrow(NotFoundException::new);
+
+    assertCallerTenantMatches(department.getAgency());
+
+    if (hasLegacyInlineDraft(department)) {
+      department.setContentDpp(null);
+      department.setConsentText(null);
+    }
+    clearDraft(department);
+    department.setUpdateDate(LocalDateTime.now());
+    agencyTopicRepository.save(department);
+  }
+
+  /**
+   * Reads the department's DPP to prefill the admin editor: the pending draft when there is one,
+   * otherwise the stored text. Same authorisation as the write path: restricted admins scoped to
+   * their own agencies plus the cross-tenant guard.
    */
   @Transactional(readOnly = true)
   public DepartmentDataProtectionView getDepartmentDataPrivacy(Long agencyId, Long topicId) {
@@ -142,13 +179,64 @@ public class DepartmentDataProtectionService {
 
     assertCallerTenantMatches(department.getAgency());
 
+    if (department.getContentDppDraft() != null) {
+      return new DepartmentDataProtectionView(
+          department.getContentDppDraft(),
+          department.getConsentTextDraft(),
+          publicStatus(department),
+          true,
+          department.getDppDraftSavedAt());
+    }
+
     LegalText referenced = department.getDpp();
     if (referenced != null && !hasPendingDraft(department, referenced)) {
       return new DepartmentDataProtectionView(
           referenced.getContent(), referenced.getConsentText(), referenced.getPublicationStatus());
     }
+    boolean legacyDraft = hasLegacyInlineDraft(department);
     return new DepartmentDataProtectionView(
-        department.getContentDpp(), department.getConsentText(), department.getPublicationStatus());
+        department.getContentDpp(),
+        department.getConsentText(),
+        department.getPublicationStatus(),
+        legacyDraft,
+        legacyDraft ? department.getUpdateDate() : null);
+  }
+
+  /** The consent sentence the admin is editing: the draft's when one is pending. */
+  private static String editableConsentText(AgencyTopic department) {
+    return department.getContentDppDraft() != null
+        ? department.getConsentTextDraft()
+        : department.getConsentText();
+  }
+
+  /**
+   * What the public is served at this level: a referenced shared object decides by its own status
+   * (ADR-014), otherwise the department's own.
+   */
+  private static PublicationStatus publicStatus(AgencyTopic department) {
+    LegalText referenced = department.getDpp();
+    return referenced != null
+        ? referenced.getPublicationStatus()
+        : department.getPublicationStatus();
+  }
+
+  private static void clearDraft(AgencyTopic department) {
+    department.setContentDppDraft(null);
+    department.setConsentTextDraft(null);
+    department.setDppDraftSavedAt(null);
+  }
+
+  /**
+   * A draft saved inline before the draft columns existed: unpublished inline content that is not
+   * a {@code 0026} backfill leftover of the referenced text.
+   */
+  private boolean hasLegacyInlineDraft(AgencyTopic department) {
+    if (department.getContentDpp() == null
+        || department.getPublicationStatus() != PublicationStatus.DRAFT) {
+      return false;
+    }
+    LegalText referenced = department.getDpp();
+    return referenced == null || hasPendingDraft(department, referenced);
   }
 
   /**
