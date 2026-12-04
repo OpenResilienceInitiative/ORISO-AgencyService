@@ -16,6 +16,8 @@ import de.caritas.cob.agencyservice.api.exception.httpresponses.BadRequestExcept
 import de.caritas.cob.agencyservice.api.exception.httpresponses.ConflictException;
 import de.caritas.cob.agencyservice.api.repository.agency.Agency;
 import de.caritas.cob.agencyservice.api.repository.agency.AgencyRepository;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository;
 import de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalDraft;
 import de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalDraftArchiveRepository;
 import de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalDraftRepository;
@@ -49,6 +51,7 @@ class AgencyLegalProposalServiceTest {
   @Mock private AgencyRepository agencyRepository;
   @Mock private LegalContentSanitizer contentSanitizer;
   @Mock private ConsentTextService consentTextService;
+  @Mock private AgencyTopicRepository agencyTopicRepository;
 
   private AgencyLegalProposalService service;
   private final TraegerLegalText source =
@@ -64,7 +67,8 @@ class AgencyLegalProposalServiceTest {
             archiveRepository,
             agencyRepository,
             contentSanitizer,
-            consentTextService);
+            consentTextService,
+            agencyTopicRepository);
     lenient().when(contentSanitizer.sanitizeToJson(any())).thenReturn("{\"de\":\"<p>Träger</p>\"}");
     lenient()
         .when(consentTextService.sanitizeAndValidate(any(), org.mockito.ArgumentMatchers.eq(false)))
@@ -301,6 +305,73 @@ class AgencyLegalProposalServiceTest {
 
   private Agency agency(Long id, Long tenantId) {
     return Agency.builder().id(id).tenantId(tenantId).name("A" + id).consultingTypeId(1).build();
+  }
+
+  @Test
+  void adoptRecordsWhichFachbereicheTheTemplateReplaces() {
+    var offer = proposal(5L, 7L, AgencyLegalProposalStatus.PENDING);
+    when(proposalRepository.findLockedByIdAndRecipientAgencyId(5L, 7L))
+        .thenReturn(Optional.of(offer));
+    when(draftRepository.findLockedByAgencyIdAndKind(7L, LegalTextKind.DPP))
+        .thenReturn(Optional.empty());
+    when(agencyTopicRepository.findAllByAgencyId(7L))
+        .thenReturn(List.of(topic(30L), topic(4L), topic(5L)));
+    when(draftRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+    when(proposalRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+    var result =
+        service.adopt(
+            7L,
+            5L,
+            AgencyLegalProposalAdoptionMode.CREATE_IF_EMPTY,
+            "5:0",
+            null,
+            Set.of(30L, 4L),
+            "admin");
+
+    assertThat(result.draft().getReplaceTopicIds()).isEqualTo("4,30");
+  }
+
+  @Test
+  void adoptWithoutReplacementsLeavesEveryOwnTextAlone() {
+    var offer = proposal(5L, 7L, AgencyLegalProposalStatus.PENDING);
+    when(proposalRepository.findLockedByIdAndRecipientAgencyId(5L, 7L))
+        .thenReturn(Optional.of(offer));
+    when(draftRepository.findLockedByAgencyIdAndKind(7L, LegalTextKind.DPP))
+        .thenReturn(Optional.empty());
+    when(draftRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+    when(proposalRepository.saveAndFlush(any())).thenAnswer(i -> i.getArgument(0));
+
+    var result =
+        service.adopt(
+            7L, 5L, AgencyLegalProposalAdoptionMode.CREATE_IF_EMPTY, "5:0", null, Set.of(), "a");
+
+    assertThat(result.draft().getReplaceTopicIds()).isNull();
+  }
+
+  @Test
+  void adoptRejectsAFachbereichTheBeratungsstelleDoesNotHave() {
+    var offer = proposal(5L, 7L, AgencyLegalProposalStatus.PENDING);
+    when(proposalRepository.findLockedByIdAndRecipientAgencyId(5L, 7L))
+        .thenReturn(Optional.of(offer));
+    when(agencyTopicRepository.findAllByAgencyId(7L)).thenReturn(List.of(topic(4L)));
+
+    assertThatThrownBy(
+            () ->
+                service.adopt(
+                    7L,
+                    5L,
+                    AgencyLegalProposalAdoptionMode.CREATE_IF_EMPTY,
+                    "5:0",
+                    null,
+                    Set.of(4L, 99L),
+                    "a"))
+        .isInstanceOf(BadRequestException.class);
+    verify(draftRepository, never()).saveAndFlush(any());
+  }
+
+  private AgencyTopic topic(Long topicId) {
+    return AgencyTopic.builder().id(topicId * 10).topicId(topicId).build();
   }
 
   private AgencyLegalProposal proposal(Long id, Long agencyId, AgencyLegalProposalStatus status) {

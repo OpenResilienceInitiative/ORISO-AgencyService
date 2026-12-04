@@ -1,0 +1,14 @@
+<?xml version="1.1" encoding="UTF-8" standalone="no"?>
+<databaseChangeLog xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                   xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.6.xsd">
+    <!-- ORISO-Admin#1724: a Fachbereich draft gets its own columns, so saving it no longer
+         overwrites the published text and takes it offline. Purely additive and nullable: no
+         existing row changes meaning. -->
+    <changeSet author="oriso" id="addAgencyTopicLegalDraft">
+        <sqlFile path="db/changelog/changeset/0044_agency_topic_legal_draft/addAgencyTopicLegalDraft.sql" stripComments="true"/>
+        <rollback>
+            <sqlFile path="db/changelog/changeset/0044_agency_topic_legal_draft/addAgencyTopicLegalDraft-rollback.sql" stripComments="true"/>
+        </rollback>
+    </changeSet>
+</databaseChangeLog>
