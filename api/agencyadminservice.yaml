@@ -652,6 +652,45 @@ paths:
       security:
         - Bearer: [ ]
 
+  /agencyadmin/agencies/{agencyId}/topics/{topicId}/dpp/draft:
+    delete:
+      tags:
+        - admin-agency-controller
+      summary: >-
+        Discard the pending draft of a department's (Fachbereich = agency x topic) own data privacy policy (DSE).
+        The published text, its publication status and its version history are untouched;
+        discarding when no draft is pending is a no-op (ORISO-Admin#1724). [Authorization: Role:
+        agency-admin or restricted-agency-admin scoped to its own agencies]
+      operationId: discardDepartmentDataProtectionDraft
+      parameters:
+        - name: agencyId
+          in: path
+          description: Agency Id (Beratungszentrum)
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: topicId
+          in: path
+          description: Topic Id (Fachbereich)
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        204:
+          description: NO CONTENT - draft discarded (or none was pending)
+        400:
+          description: BAD REQUEST - caller may not edit this agency
+        401:
+          description: UNAUTHORIZED - no/invalid role/authorization
+        404:
+          description: NOT FOUND - department (agency x topic) not found
+        500:
+          description: INTERNAL SERVER ERROR - server encountered unexpected condition
+      security:
+        - Bearer: [ ]
+
   /agencyadmin/legaltexts:
     get:
       tags:
@@ -1447,6 +1486,45 @@ paths:
                 $ref: '#/components/schemas/DepartmentImprintResponseDTO'
         400:
           description: BAD REQUEST - invalid/incomplete request, or caller may not edit this agency
+        401:
+          description: UNAUTHORIZED - no/invalid role/authorization
+        404:
+          description: NOT FOUND - department (agency x topic) not found
+        500:
+          description: INTERNAL SERVER ERROR - server encountered unexpected condition
+      security:
+        - Bearer: [ ]
+
+  /agencyadmin/agencies/{agencyId}/topics/{topicId}/imprint/draft:
+    delete:
+      tags:
+        - admin-agency-controller
+      summary: >-
+        Discard the pending draft of a department's (Fachbereich = agency x topic) own imprint (Impressum).
+        The published text, its publication status and its version history are untouched;
+        discarding when no draft is pending is a no-op (ORISO-Admin#1724). [Authorization: Role:
+        agency-admin or restricted-agency-admin scoped to its own agencies]
+      operationId: discardDepartmentImprintDraft
+      parameters:
+        - name: agencyId
+          in: path
+          description: Agency Id (Beratungszentrum)
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: topicId
+          in: path
+          description: Topic Id (Fachbereich)
+          required: true
+          schema:
+            type: integer
+            format: int64
+      responses:
+        204:
+          description: NO CONTENT - draft discarded (or none was pending)
+        400:
+          description: BAD REQUEST - caller may not edit this agency
         401:
           description: UNAUTHORIZED - no/invalid role/authorization
         404:
@@ -3211,7 +3289,10 @@ components:
             de: 'Ich habe die {{legal_links}} der {{Beratungsstelle}} gelesen.'
         publish:
           type: boolean
-          description: 'true = mark PUBLISHED (final legal document); false/absent = keep as DRAFT (draft-save)'
+          description: >-
+            true = publish (final legal document; promotes and clears a pending draft and records a
+            version). false/absent = draft-save: stored beside the published text, which stays
+            live with its status and history unchanged (ORISO-Admin#1724).
           default: false
 
     DepartmentDataProtectionResponseDTO:
@@ -3234,7 +3315,7 @@ components:
         content:
           type: string
           nullable: true
-          description: Stored multilingual content as a JSON language->HTML map string; null if never authored
+          description: Multilingual content to edit as a JSON language->HTML map string - the pending draft when hasDraft is true, otherwise the stored text; null if never authored
         consentText:
           type: string
           nullable: true
@@ -3247,6 +3328,17 @@ components:
           enum:
             - DRAFT
             - PUBLISHED
+        hasDraft:
+          type: boolean
+          default: false
+          description: >-
+            true when content (and consentText) is an unpublished draft rather than the published text.
+            publicationStatus keeps describing what the public is served (ORISO-Admin#1724).
+        draftSavedAt:
+          type: string
+          nullable: true
+          description: When the pending draft was saved, local server timestamp in fixed yyyy-MM-ddTHH:mm:ss form; null without a draft
+          example: "2026-12-04T10:15:30"
 
     DepartmentImprintDTO:
       type: object
@@ -3264,7 +3356,10 @@ components:
             en: '<p>Imprint of the department ...</p>'
         publish:
           type: boolean
-          description: 'true = mark PUBLISHED (final legal document); false/absent = keep as DRAFT (draft-save)'
+          description: >-
+            true = publish (final legal document; promotes and clears a pending draft and records a
+            version). false/absent = draft-save: stored beside the published text, which stays
+            live with its status and history unchanged (ORISO-Admin#1724).
           default: false
 
     DepartmentImprintResponseDTO:
@@ -3287,13 +3382,24 @@ components:
         content:
           type: string
           nullable: true
-          description: Stored multilingual content as a JSON language->HTML map string; null if never authored
+          description: Multilingual content to edit as a JSON language->HTML map string - the pending draft when hasDraft is true, otherwise the stored text; null if never authored
         publicationStatus:
           type: string
           description: Current publication status of the department's imprint
           enum:
             - DRAFT
             - PUBLISHED
+        hasDraft:
+          type: boolean
+          default: false
+          description: >-
+            true when content is an unpublished draft rather than the published text.
+            publicationStatus keeps describing what the public is served (ORISO-Admin#1724).
+        draftSavedAt:
+          type: string
+          nullable: true
+          description: When the pending draft was saved, local server timestamp in fixed yyyy-MM-ddTHH:mm:ss form; null without a draft
+          example: "2026-12-04T10:15:30"
 
     AgencyAdminAllowedPermissionToggles:
       $ref: './components/agency-settings.yaml#/components/schemas/AgencyAdminAllowedPermissionToggles'
