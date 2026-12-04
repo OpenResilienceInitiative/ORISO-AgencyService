@@ -60,6 +60,9 @@ class AgencyAdminControllerLegalVersionsTest {
 
   @Mock private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftService agencyLegalDraftService;
   @Mock
+  private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftPublicationService
+      agencyLegalDraftPublicationService;
+  @Mock
   private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalProposalFacade
       agencyLegalProposalFacade;
 
@@ -104,6 +107,24 @@ class AgencyAdminControllerLegalVersionsTest {
     assertThat(controller.deleteAgencyLegalDraft(7L, "DPP", view.revision()).getStatusCode())
         .isEqualTo(HttpStatus.NO_CONTENT);
     verify(agencyLegalDraftService).delete(7L, LegalTextKind.DPP, view.revision());
+  }
+
+  @Test
+  void publishAgencyLegalDraft_Should_delegateTheRevisionAndReportReleasedFachbereiche() {
+    when(agencyLegalDraftPublicationService.publish(7L, LegalTextKind.IMPRINT, "row:3"))
+        .thenReturn(
+            new de.caritas.cob.agencyservice.api.admin.service.legal
+                .AgencyLegalDraftPublicationService.PublicationResult(java.util.List.of(4L, 9L)));
+
+    var response =
+        controller.publishAgencyLegalDraft(
+            7L,
+            "IMPRINT",
+            new de.caritas.cob.agencyservice.api.model.PublishAgencyLegalDraftDTO()
+                .revision("row:3"));
+
+    assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+    assertThat(response.getBody().getReleasedTopicIds()).containsExactly(4L, 9L);
   }
 
   private LegalTextVersionView view(LegalTextLevel level, LocalDateTime supersededAt) {

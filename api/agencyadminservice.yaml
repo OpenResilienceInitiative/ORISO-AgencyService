@@ -957,6 +957,61 @@ paths:
       security:
         - Bearer: [ ]
 
+  /agencyadmin/agencies/{agencyId}/legal-drafts/{kind}/publish:
+    post:
+      tags:
+        - admin-agency-controller
+      summary: >-
+        Publishes exactly one saved agency-wide draft revision in one transaction
+        (ORISO-Admin#1724): the draft wording becomes the Beratungsstelle text and is recorded in
+        the ADR-021 history; a DPP draft adopted from a Träger template carries the template's
+        consent sentence along (an own draft keeps the stored sentence, #862); the Fachbereiche the
+        adoption named in replaceTopicIds leave their own published text and inherit the new
+        agency text (a shared legal_text reference is dropped, never written through, ADR-014);
+        the draft is deleted.
+        [Authorization: agency-admin or restricted-agency-admin of this Beratungsstelle, same Träger]
+      operationId: publishAgencyLegalDraft
+      parameters:
+        - name: agencyId
+          in: path
+          description: Owning agency (Beratungsstelle)
+          required: true
+          schema:
+            type: integer
+            format: int64
+        - name: kind
+          in: path
+          description: DPP is the privacy-policy contract spelling; IMPRINT is the imprint
+          required: true
+          schema:
+            type: string
+            enum: [ DPP, IMPRINT ]
+      requestBody:
+        required: true
+        content:
+          'application/json':
+            schema:
+              $ref: '#/components/schemas/PublishAgencyLegalDraftDTO'
+      responses:
+        200:
+          description: OK - published; the Fachbereiche that now inherit the agency text again
+          content:
+            'application/json':
+              schema:
+                $ref: '#/components/schemas/AgencyLegalDraftPublicationDTO'
+        400:
+          description: BAD REQUEST - missing or malformed revision, empty draft, or consent sentence without the mandatory token
+        401:
+          description: UNAUTHORIZED - no or invalid authentication
+        403:
+          description: FORBIDDEN - caller may not edit the agency
+        404:
+          description: NOT FOUND - agency does not exist
+        409:
+          description: CONFLICT - no draft, or the supplied revision is stale
+      security:
+        - Bearer: [ ]
+
   /agencyadmin/legal-proposal-distributions:
     post:
       tags:
@@ -2904,6 +2959,15 @@ components:
         expectedDraftRevision:
           type: string
           description: Required for ARCHIVE_AND_REPLACE (the agency draft revision); must be absent for CREATE_IF_EMPTY
+        replaceTopicIds:
+          type: array
+          description: >-
+            Topic ids of this Beratungsstelle's Fachbereiche whose own published text the template
+            replaces when the agency-wide draft is published (ORISO-Admin#1724). Empty or absent:
+            Fachbereiche with an own text keep it. Adoption itself still publishes nothing.
+          items:
+            type: integer
+            format: int64
 
     AgencyLegalProposalAdoptionDTO:
       type: object
@@ -2997,6 +3061,33 @@ components:
           type: integer
           format: int64
           description: The forwarded template this draft was adopted from, if any (a copy; it no longer follows the source)
+        replaceTopicIds:
+          type: array
+          description: Fachbereiche (topic ids) whose own text publishing this draft replaces; empty when none (ORISO-Admin#1724)
+          items:
+            type: integer
+            format: int64
+
+    PublishAgencyLegalDraftDTO:
+      type: object
+      required:
+        - revision
+      properties:
+        revision:
+          type: string
+          description: The exact draft revision to publish; echo the value returned by GET or PUT
+
+    AgencyLegalDraftPublicationDTO:
+      type: object
+      required:
+        - releasedTopicIds
+      properties:
+        releasedTopicIds:
+          type: array
+          description: Fachbereiche (topic ids) that left their own text and now inherit the agency text
+          items:
+            type: integer
+            format: int64
 
     LegalTextVersionDTO:
       type: object
