@@ -14,6 +14,7 @@ import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdStepDir
 import de.caritas.cob.agencyservice.api.admin.service.department.DepartmentDetailsService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.DepartmentDataProtectionService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.DepartmentImprintService;
+import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftPublicationService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftView;
 import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalProposalFacade;
@@ -43,6 +44,8 @@ import de.caritas.cob.agencyservice.api.model.LegalTextAdminDTO;
 import de.caritas.cob.agencyservice.api.model.LegalTextAssignmentDTO;
 import de.caritas.cob.agencyservice.api.model.LegalTextVersionDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyLegalDraftDTO;
+import de.caritas.cob.agencyservice.api.model.AgencyLegalDraftPublicationDTO;
+import de.caritas.cob.agencyservice.api.model.PublishAgencyLegalDraftDTO;
 import de.caritas.cob.agencyservice.api.model.SaveAgencyLegalDraftDTO;
 import de.caritas.cob.agencyservice.api.model.UpdateLegalTextDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyAdminFullResponseDTO;
@@ -112,6 +115,7 @@ public class AgencyAdminController implements AgencyadminApi {
   private final @NonNull LegalTextAdminService legalTextAdminService;
   private final @NonNull LegalTextVersionAdminService legalTextVersionAdminService;
   private final @NonNull AgencyLegalDraftService agencyLegalDraftService;
+  private final @NonNull AgencyLegalDraftPublicationService agencyLegalDraftPublicationService;
   private final @NonNull AgencyLegalProposalFacade agencyLegalProposalFacade;
   private final @NonNull LegalAdminAccessGuard legalAdminAccessGuard;
   private final @NonNull AgencyIdAllocationService agencyIdAllocationService;
@@ -740,6 +744,18 @@ public class AgencyAdminController implements AgencyadminApi {
     return ResponseEntity.noContent().build();
   }
 
+  /** ORISO-Admin#1724: one transaction from saved agency-wide draft to the text in force. */
+  @Override
+  public ResponseEntity<AgencyLegalDraftPublicationDTO> publishAgencyLegalDraft(
+      Long agencyId, String kind, PublishAgencyLegalDraftDTO request) {
+    var result =
+        agencyLegalDraftPublicationService.publish(
+            agencyId, parseLegalTextKind(kind), request == null ? null : request.getRevision());
+    return ResponseEntity.ok(
+        new AgencyLegalDraftPublicationDTO()
+            .releasedTopicIds(new java.util.ArrayList<>(result.releasedTopicIds())));
+  }
+
   @Override
   @PreAuthorize("hasAuthority('AUTHORIZATION_TENANT_ADMIN')")
   public ResponseEntity<AgencyLegalProposalDistributionDTO> distributeAgencyLegalProposal(
@@ -799,7 +815,8 @@ public class AgencyAdminController implements AgencyadminApi {
         .consentText(view.consentText())
         .revision(view.revision())
         .savedAt(formatVersionTimestamp(view.savedAt()))
-        .originProposalId(view.originProposalId());
+        .originProposalId(view.originProposalId())
+        .replaceTopicIds(new java.util.ArrayList<>(view.replaceTopicIds()));
   }
 
   /** One archived version, verbatim; authorised against the version's stored owner. */

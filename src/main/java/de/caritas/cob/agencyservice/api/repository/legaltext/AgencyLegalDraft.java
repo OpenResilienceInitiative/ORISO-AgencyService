@@ -59,4 +59,11 @@ public class AgencyLegalDraft {
   /** The forwarded template this draft was adopted from; a copy, it no longer follows the source. */
   @Column(name = "origin_proposal_id")
   private Long originProposalId;
+
+  /**
+   * Comma-separated topic ids of the Fachbereiche whose own published text this (adopted) draft
+   * replaces when it is published agency-wide (ORISO-Admin#1724). {@code null}: none.
+   */
+  @Column(name = "replace_topic_ids", length = 2048)
+  private String replaceTopicIds;
 }

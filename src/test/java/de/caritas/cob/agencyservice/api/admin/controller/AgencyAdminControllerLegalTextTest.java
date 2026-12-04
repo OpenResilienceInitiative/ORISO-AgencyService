@@ -55,6 +55,9 @@ class AgencyAdminControllerLegalTextTest {
 
   @Mock private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftService agencyLegalDraftService;
   @Mock
+  private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftPublicationService
+      agencyLegalDraftPublicationService;
+  @Mock
   private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalProposalFacade
       agencyLegalProposalFacade;
 
