@@ -144,7 +144,9 @@ public class AgencyLegalDraftPublicationService {
 
   /**
    * Only a Fachbereich that really has a published text of its own is released: one that already
-   * inherits keeps whatever unpublished draft it holds.
+   * inherits keeps whatever unpublished draft it holds. A released Fachbereich also loses its
+   * pending draft of that text: the admin chose to replace its own text, and a draft of it left
+   * behind would reopen in the editor and re-fork the Fachbereich with one publish (#1724).
    */
   private List<Long> release(
       Long agencyId, LegalTextKind kind, Set<Long> topicIds, LocalDateTime now) {
@@ -161,10 +163,15 @@ public class AgencyLegalDraftPublicationService {
         department.setContentDpp(null);
         department.setConsentText(null);
         department.setPublicationStatus(PublicationStatus.DRAFT);
+        department.setContentDppDraft(null);
+        department.setConsentTextDraft(null);
+        department.setDppDraftSavedAt(null);
       } else {
         department.setImprint(null);
         department.setContentImprint(null);
         department.setPublicationStatusImprint(PublicationStatus.DRAFT);
+        department.setContentImprintDraft(null);
+        department.setImprintDraftSavedAt(null);
       }
       department.setUpdateDate(now);
       agencyTopicRepository.save(department);

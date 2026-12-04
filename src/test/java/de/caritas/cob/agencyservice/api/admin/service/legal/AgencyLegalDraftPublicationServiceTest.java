@@ -117,6 +117,9 @@ class AgencyLegalDraftPublicationServiceTest {
     inline.setContentDpp("{\"de\":\"eigen\"}");
     inline.setConsentText("{\"de\":\"eigene Zustimmung\"}");
     inline.setPublicationStatus(PublicationStatus.PUBLISHED);
+    inline.setContentDppDraft("{\"de\":\"alter Entwurf\"}");
+    inline.setConsentTextDraft("{\"de\":\"Entwurf Zustimmung\"}");
+    inline.setDppDraftSavedAt(LocalDateTime.of(2026, 12, 1, 9, 0));
     var referencing = topic(410L, 41L);
     referencing.setDpp(shared);
     var withoutOwnText = topic(420L, 42L);
@@ -133,6 +136,10 @@ class AgencyLegalDraftPublicationServiceTest {
     assertThat(inline.getContentDpp()).isNull();
     assertThat(inline.getConsentText()).isNull();
     assertThat(inline.getPublicationStatus()).isEqualTo(PublicationStatus.DRAFT);
+    // Its pending draft of the replaced text goes too, or one publish would re-fork it (#1724).
+    assertThat(inline.getContentDppDraft()).isNull();
+    assertThat(inline.getConsentTextDraft()).isNull();
+    assertThat(inline.getDppDraftSavedAt()).isNull();
     // ADR-014 amendment: the reference is dropped, the shared row itself is never written.
     assertThat(referencing.getDpp()).isNull();
     assertThat(shared.getContent()).isEqualTo("{\"de\":\"geteilt\"}");
