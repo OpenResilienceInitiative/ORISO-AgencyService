@@ -78,6 +78,25 @@ class AgencyMatchServiceTest {
   }
 
   @Test
+  void match_Should_DropOutdatedAnswerRules_When_QuestionVersionsAreSent() {
+    givenCandidates(1L, 2L);
+    when(criteriaRepository.findAllById(List.of(1L, 2L))).thenReturn(List.of(
+        stored(1L, criteria(MatchEnum.ALL, answerRule("q-reason", "o-relatives"))),
+        stored(2L, criteria(MatchEnum.ALL,
+            answerRule("q-reason", "o-relatives").questionVersion(2)))));
+    var answers = Map.of("q-reason", List.of("o-relatives"));
+
+    var current = agencyMatchService.match(
+        request(answers, List.of()).questionVersions(Map.of("q-reason", 2)));
+    var unversioned = agencyMatchService.match(request(answers, List.of()));
+
+    assertThat(ids(current.getAgencies())).containsExactly(2L);
+    assertThat(current.getFallback()).isFalse();
+    assertThat(ids(unversioned.getAgencies())).containsExactly(1L, 2L);
+    assertThat(unversioned.getFallback()).isFalse();
+  }
+
+  @Test
   void match_Should_ReturnEmptyWithoutFallback_When_TopicHasNoAgencies() {
     when(agencyService.getAgenciesForMatching(Optional.empty(), 3)).thenReturn(List.of());
 

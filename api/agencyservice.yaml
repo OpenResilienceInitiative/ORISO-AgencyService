@@ -297,6 +297,14 @@ components:
             type: array
             items:
               type: string
+        questionVersions:
+          type: object
+          description: 'current version per question id of the answered questions. An answer rule
+            written for another version does not hold (ADR-040 decision 13). When absent, versions
+            are not checked.'
+          additionalProperties:
+            type: integer
+            format: int32
         topicIds:
           type: array
           description: ticked topics

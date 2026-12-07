@@ -17,11 +17,21 @@ public final class AgencyMatchingRules {
 
   public static boolean holds(AgencyMatchingCriteriaDTO criteria,
       Map<String, List<String>> answers, Collection<Long> tickedTopicIds) {
+    return holds(criteria, answers, null, tickedTopicIds);
+  }
+
+  /**
+   * An answer rule written for another version of its question does not hold (ADR-040 decision
+   * 13). Without any question versions (older clients) versions are not checked.
+   */
+  public static boolean holds(AgencyMatchingCriteriaDTO criteria,
+      Map<String, List<String>> answers, Map<String, Integer> questionVersions,
+      Collection<Long> tickedTopicIds) {
     if (criteria == null || criteria.getRules() == null || criteria.getRules().isEmpty()) {
       return true;
     }
     var results = criteria.getRules().stream()
-        .map(rule -> ruleHolds(rule, answers, tickedTopicIds));
+        .map(rule -> ruleHolds(rule, answers, questionVersions, tickedTopicIds));
     return criteria.getMatch() == MatchEnum.ANY
         ? results.anyMatch(Boolean::booleanValue)
         : results.allMatch(Boolean::booleanValue);
@@ -29,6 +39,11 @@ public final class AgencyMatchingRules {
 
   static boolean ruleHolds(AgencyMatchingRuleDTO rule, Map<String, List<String>> answers,
       Collection<Long> tickedTopicIds) {
+    return ruleHolds(rule, answers, null, tickedTopicIds);
+  }
+
+  static boolean ruleHolds(AgencyMatchingRuleDTO rule, Map<String, List<String>> answers,
+      Map<String, Integer> questionVersions, Collection<Long> tickedTopicIds) {
     if (rule == null || rule.getKind() == null) {
       return false;
     }
@@ -38,7 +53,19 @@ public final class AgencyMatchingRules {
     if (answers == null || rule.getQuestionId() == null) {
       return false;
     }
+    if (!versionHolds(rule, questionVersions)) {
+      return false;
+    }
     return intersects(rule.getOptionIds(), answers.get(rule.getQuestionId()));
+  }
+
+  private static boolean versionHolds(AgencyMatchingRuleDTO rule,
+      Map<String, Integer> questionVersions) {
+    if (rule.getQuestionVersion() == null || questionVersions == null
+        || questionVersions.isEmpty()) {
+      return true;
+    }
+    return rule.getQuestionVersion().equals(questionVersions.get(rule.getQuestionId()));
   }
 
   private static <T> boolean intersects(Collection<T> wanted, Collection<T> given) {

@@ -64,6 +64,44 @@ public class AgencyMatchingRulesTest {
   }
 
   @Test
+  void answerRule_Should_NotHold_When_WrittenForAnotherQuestionVersion() {
+    var answers = Map.of("q-reason", List.of("o-relatives"));
+
+    assertThat(AgencyMatchingRules.ruleHolds(RELATIVES, answers, Map.of("q-reason", 2),
+        List.of())).isFalse();
+    assertThat(AgencyMatchingRules.ruleHolds(RELATIVES, answers, Map.of("q-other", 1),
+        List.of())).isFalse();
+  }
+
+  @Test
+  void answerRule_Should_Hold_When_WrittenForTheCurrentQuestionVersion() {
+    assertThat(AgencyMatchingRules.ruleHolds(RELATIVES, Map.of("q-reason", List.of("o-relatives")),
+        Map.of("q-reason", 1), List.of())).isTrue();
+  }
+
+  @Test
+  void answerRule_Should_IgnoreVersions_When_NoneSentOrRuleHasNone() {
+    var answers = Map.of("q-reason", List.of("o-relatives"));
+    var unversioned = answerRule("q-reason", "o-relatives").questionVersion(null);
+
+    assertThat(AgencyMatchingRules.ruleHolds(RELATIVES, answers, null, List.of())).isTrue();
+    assertThat(AgencyMatchingRules.ruleHolds(RELATIVES, answers, Map.of(), List.of())).isTrue();
+    assertThat(AgencyMatchingRules.ruleHolds(unversioned, answers, Map.of("q-reason", 4),
+        List.of())).isTrue();
+  }
+
+  @Test
+  void holds_Should_LeaveTopicsRulesUnaffected_When_AnswerRuleIsOutdated() {
+    var criteria = criteria(MatchEnum.ANY, RELATIVES, GAMBLING);
+    var answers = Map.of("q-reason", List.of("o-relatives"));
+
+    assertThat(AgencyMatchingRules.holds(criteria, answers, Map.of("q-reason", 2), List.of()))
+        .isFalse();
+    assertThat(AgencyMatchingRules.holds(criteria, answers, Map.of("q-reason", 2), List.of(5L)))
+        .isTrue();
+  }
+
+  @Test
   void topicsRule_Should_NotHold_When_NoTopicsTicked() {
     assertThat(AgencyMatchingRules.ruleHolds(GAMBLING, Map.of(), null)).isFalse();
     assertThat(AgencyMatchingRules.ruleHolds(GAMBLING, Map.of(), List.of())).isFalse();

@@ -81,17 +81,18 @@ public class AgencyMatchService {
     var tickedTopics = request.getTopicIds() == null ? List.<Long>of() : request.getTopicIds();
     return candidates.stream()
         .filter(candidate -> holds(criteriaByAgency.get(candidate.getId()), request.getAnswers(),
-            tickedTopics))
+            request.getQuestionVersions(), tickedTopics))
         .toList();
   }
 
   private static boolean holds(AgencyMatchingCriteria stored, Map<String, List<String>> answers,
-      List<Long> tickedTopics) {
+      Map<String, Integer> questionVersions, List<Long> tickedTopics) {
     if (stored == null) {
       return true;
     }
     return AgencyMatchingCriteriaCodec.fromJson(stored.getAgencyId(), stored.getCriteria())
-        .map(criteria -> AgencyMatchingRules.holds(criteria, answers, tickedTopics))
+        .map(criteria -> AgencyMatchingRules.holds(criteria, answers, questionVersions,
+            tickedTopics))
         .orElse(false);
   }
 
