@@ -105,6 +105,32 @@ public class AgencyOperationalStatusIT {
         .satisfies(agency -> assertThat(agency.getOffline()).isTrue());
   }
 
+  /** T-W12: a Träger from onboarding is active but waits for the platform operator. */
+  private void givenActiveButUnapprovedTenant() {
+    when(tenantClient.getRestrictedTenantDataByTenantId(1L))
+        .thenReturn(new RestrictedTenantDTO().id(1L).active(true).approved(false));
+  }
+
+  @Test
+  public void registrationSearchDoesNotOfferCentresOfAnUnapprovedTenant() {
+    givenActiveButUnapprovedTenant();
+    assertThat(agencyService.getAgencies(Optional.of("88662"), 2, Optional.empty()))
+        .isEmpty();
+    assertThat(agencyService.getAgencies("45501", 1)).isEmpty();
+    assertThat(agencyService.getAgenciesTopics()).isEmpty();
+  }
+
+  @Test
+  public void publicAgencyReadReportsInactiveUntilThePlatformApprovesTheTenant() {
+    givenActiveButUnapprovedTenant();
+    assertThat(agencyService.getAgencies(List.of(883L))).singleElement()
+        .satisfies(agency -> assertThat(agency.getOffline()).isTrue());
+    when(tenantClient.getRestrictedTenantDataByTenantId(1L))
+        .thenReturn(new RestrictedTenantDTO().id(1L).active(true).approved(true));
+    assertThat(agencyService.getAgencies(List.of(883L))).singleElement()
+        .satisfies(agency -> assertThat(agency.getOffline()).isFalse());
+  }
+
   @Test
   public void legacyTenantResponseWithoutStatusRemainsAvailable() {
     when(tenantClient.getRestrictedTenantDataByTenantId(1L))

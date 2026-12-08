@@ -33,7 +33,7 @@ class AgencyPermissionPolicyMapperTest {
 
   @Test
   void registry_shouldCoverEveryLegacyPolicyFeatureIncludingMedia() {
-    assertThat(mapper.supportedFeatures()).hasSize(53);
+    assertThat(mapper.supportedFeatures()).hasSize(54);
     assertThat(mapper.supportedFeatures())
         .contains(
             "featureMediaAiScanSupervisionChatsEnabled",

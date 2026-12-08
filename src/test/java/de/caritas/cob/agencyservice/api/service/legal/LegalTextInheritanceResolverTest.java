@@ -126,6 +126,23 @@ class LegalTextInheritanceResolverTest {
   }
 
   @Test
+  void resolveDpp_Should_keepServingThePublishedText_When_aDraftIsPending() {
+    // ORISO-Admin#1724: a pending draft on a published Fachbereich never reaches the public.
+    var department = department(agency("{\"de\":\"agency\"}", null, null));
+    department.setContentDpp("{\"de\":\"department live\"}");
+    department.setConsentText("{\"de\":\"live {{legal_links}}\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+    department.setContentDppDraft("{\"de\":\"department draft\"}");
+    department.setConsentTextDraft("{\"de\":\"draft {{legal_links}}\"}");
+
+    var resolved = resolver.resolveDpp(department);
+
+    assertThat(resolved.content()).contains("department live").doesNotContain("draft");
+    assertThat(resolved.consentText()).contains("live").doesNotContain("draft");
+    assertThat(resolved.sourceLevel()).isEqualTo(LegalTextSourceLevel.DEPARTMENT);
+  }
+
+  @Test
   void resolveDpp_Should_preferAReferencedSharedObject_overTheInlineColumn() {
     var department = department(agency("{\"de\":\"agency\"}", null, null));
     department.setContentDpp("{\"de\":\"stale inline leftover\"}");

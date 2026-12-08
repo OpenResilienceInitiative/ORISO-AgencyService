@@ -24,6 +24,7 @@ import java.util.Objects;
  */
 public final class EffectiveAgencySettingsResolver {
 
+  private static final String MULTIPLE = "featureMultipleSupervisorsEnabled";
   private static final String GROUP_CHAT_MASTER = "featureGroupChatV2Enabled";
   // Direct-link permission retains the restrict-only, served-platform-cap contract of #349.
   private static final Set<String> DIRECT_INVITE_FLAGS = Set.of(
@@ -98,6 +99,14 @@ public final class EffectiveAgencySettingsResolver {
             ? read(binding.traegerGetter(), parentSettings) : null;
         Boolean parentValue = orElse(served, parent.getValue());
         value = enforced ? parentValue : combine(parentValue, ownValue);
+      }
+      if (MULTIPLE.equals(field)) {
+        // Suggestions can differ from the served setting; they never grant tenant consent.
+        boolean tenantAllows = parentSettings != null
+            && Boolean.TRUE.equals(parentSettings.getFeatureMultipleSupervisorsEnabled())
+            && !(enforced && !parent.getValue());
+        value = tenantAllows && Boolean.TRUE.equals(ownValue);
+        enforced = !tenantAllows;
       }
       resolved.put(field, new AgencyPermissionPolicy()
           .value(value)
@@ -185,7 +194,12 @@ public final class EffectiveAgencySettingsResolver {
         traegerValue = formatOnLevel(traegerValue, traegerMaster);
         agencyValue = formatOnLevel(agencyValue, agencyMaster);
       }
-      write(binding.agencySetter(), agencySettings, combine(traegerValue, agencyValue));
+      if (MULTIPLE.equals(binding.name())) {
+        write(binding.agencySetter(), agencySettings,
+            Boolean.TRUE.equals(traegerValue) && Boolean.TRUE.equals(agencyValue));
+      } else {
+        write(binding.agencySetter(), agencySettings, combine(traegerValue, agencyValue));
+      }
     }
   }
 

@@ -2327,6 +2327,9 @@ components:
         active:
           type: boolean
           description: Operational status of this Träger. Existing and new tenants start active; omission on update preserves the stored status. Only the matching Träger-admin may change status after creation. Independent of legal agreement state.
+        approved:
+          type: boolean
+          description: 'Platform approval of this Träger (T-W12). False while a Träger from public onboarding waits for the platform administrator; missing from older TenantService releases.'
         id:
           type: integer
           format: int64
@@ -2824,6 +2827,9 @@ components:
           type: boolean
           example: "false"
           description: "AI media scan when a user is in supervision mode."
+        featureMultipleSupervisorsEnabled:
+          type: boolean
+          description: Multiple supervisors require explicit tenant and agency consent.
         featureTeamDiscussionAfterAcceptEnabled:
           type: boolean
           example: "false"
@@ -3321,6 +3327,7 @@ components:
         - featureMediaAiScanOneOnOneChatsEnabled
         - featureMediaAiScanGroupChatsEnabled
         - featureMediaAiScanSupervisionChatsEnabled
+        - featureMultipleSupervisorsEnabled
         - featureTeamDiscussionAfterAcceptEnabled
         - featureTeamDiscussionEnabled
         - featureVideoCallsTeamDiscussionsEnabled
@@ -3674,6 +3681,9 @@ components:
         mediaAiScanSupervisionChats:
           type: boolean
           example: "true"
+        multipleSupervisors:
+          type: boolean
+          description: Permission to configure multiple supervisors.
         teamDiscussionAfterAccept:
           type: boolean
           example: "true"

@@ -172,6 +172,8 @@ public class AgencyEffectivePermissionSettingsApplier {
               AgencyAdminAllowedPermissionToggles::getMediaAiScanSupervisionChats,
               Settings::setFeatureMediaAiScanSupervisionChatsEnabled),
           new ToggleBinding(
+              AgencyAdminAllowedPermissionToggles::getMultipleSupervisors, Settings::setFeatureMultipleSupervisorsEnabled),
+          new ToggleBinding(
               AgencyAdminAllowedPermissionToggles::getTeamDiscussionAfterAccept, Settings::setFeatureTeamDiscussionAfterAcceptEnabled),
           new ToggleBinding(
               AgencyAdminAllowedPermissionToggles::getTeamDiscussion, Settings::setFeatureTeamDiscussionEnabled),

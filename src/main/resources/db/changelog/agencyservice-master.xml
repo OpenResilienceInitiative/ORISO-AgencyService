@@ -127,4 +127,10 @@
   <!-- ORISO-Frontend#2494: append-only log of changes of a centre's effective case sharing model,
        shown in the Admin "Logs" area. No update or delete path. -->
   <include file="db/changelog/changeset/0043_agency_case_sharing_change/0043_changeSet.xml"/>
+
+  <!-- ORISO-Admin#1724: Fachbereich legal drafts live next to the published text, so a draft
+       never takes a published privacy policy or imprint offline. Additive, nullable. -->
+  <include file="db/changelog/changeset/0044_agency_topic_legal_draft/0044_changeSet.xml"/>
+  <!-- ORISO-Admin#1724: which Fachbereich texts an adopted template replaces on publish. -->
+  <include file="db/changelog/changeset/0045_agency_legal_draft_replace_topics/0045_changeSet.xml"/>
 </databaseChangeLog>
