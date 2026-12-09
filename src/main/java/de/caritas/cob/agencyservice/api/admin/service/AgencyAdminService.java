@@ -3,6 +3,7 @@ package de.caritas.cob.agencyservice.api.admin.service;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_DEFAULT_AGENCY;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_TEAM_AGENCY;
 import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.TEAM_AGENCY;
+import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.DEFAULT_AGENCY;
 import static java.util.Objects.nonNull;
 import static org.apache.commons.lang3.Validate.notNull;
 
@@ -11,14 +12,15 @@ import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminFullResp
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySettingsService;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdAllocationService;
 import de.caritas.cob.agencyservice.api.admin.service.agencyadmincontrol.AgencyAdminControlsService;
+import de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeRecorder;
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyTopicEnrichmentService;
 import de.caritas.cob.agencyservice.api.admin.service.agency.DataProtectionConverter;
 import de.caritas.cob.agencyservice.api.admin.service.agency.DemographicsConverter;
-import de.caritas.cob.agencyservice.api.admin.validation.DeleteAgencyValidator;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.ConflictException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.NotFoundException;
 import de.caritas.cob.agencyservice.api.model.AgencyAdminFullResponseDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyDTO;
+import de.caritas.cob.agencyservice.api.model.AgencyDeletionResultDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO;
 import de.caritas.cob.agencyservice.api.admin.service.legal.ConsentTextService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.LegalContentSanitizer;
@@ -32,6 +34,8 @@ import de.caritas.cob.agencyservice.api.repository.agency.AgencyRepository;
 import de.caritas.cob.agencyservice.api.repository.agency.AgencyTenantUnawareRepository;
 import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
 import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource;
+import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode;
 import de.caritas.cob.agencyservice.api.service.AppointmentService;
 import de.caritas.cob.agencyservice.api.service.AgencyService;
 import de.caritas.cob.agencyservice.api.tenant.TenantContext;
@@ -49,10 +53,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.server.ResponseStatusException;
 
 /**
  * Service class to handle agency admin requests.
@@ -61,13 +69,23 @@ import org.springframework.transaction.support.TransactionOperations;
 @RequiredArgsConstructor
 @Slf4j
 public class AgencyAdminService {
+  @org.springframework.beans.factory.annotation.Autowired
+  private de.caritas.cob.agencyservice.config.security.TaskServiceIdentity taskIdentity;
+
+
+  @Autowired(required = false)
+  private AgencyAvailabilityService availabilityService;
+
+  @jakarta.persistence.PersistenceContext
+  private jakarta.persistence.EntityManager entityManager;
 
   private final @NonNull AgencyRepository agencyRepository;
 
   private final @NonNull AgencyTenantUnawareRepository agencyTenantUnawareRepository;
 
   private final @NonNull UserAdminService userAdminService;
-  private final @NonNull DeleteAgencyValidator deleteAgencyValidator;
+  private final @NonNull AgencyDeletionMarker agencyDeletionMarker;
+  private final @NonNull DeletionAuditReporter deletionAuditReporter;
   private final @NonNull AgencyTopicMergeService agencyTopicMergeService;
   private final @NonNull AgencyTopicRepository agencyTopicRepository;
   private final @NonNull AppointmentService appointmentService;
@@ -82,6 +100,7 @@ public class AgencyAdminService {
   private final @NonNull LegalTextVersionService legalTextVersionService;
   private final @NonNull ConsentTextService consentTextService;
   private final @NonNull OneTopicPerAgencyPolicy oneTopicPerAgencyPolicy;
+  private final @NonNull AgencyCaseSharingChangeRecorder caseSharingChangeRecorder;
 
   @Autowired(required = false)
   private AgencyTopicEnrichmentService agencyTopicEnrichmentService;
@@ -111,6 +130,13 @@ public class AgencyAdminService {
   private AgencyAdminFullResponseDTO buildAgencyAdminFullResponse(Agency agency) {
     var response = new AgencyAdminFullResponseDTOBuilder(agency).fromAgency();
     enrichWithSettings(response, agency);
+    if (response.getEmbedded() != null) {
+      // Standalone callers without authority have an explicit unknown status, never a fake active.
+      var availability = availabilityService != null
+          ? availabilityService.getAvailability(agency)
+          : AgencyAvailabilityService.snapshot(agency, null);
+      AgencyAvailabilityService.enrich(response.getEmbedded(), availability);
+    }
     return response;
   }
 
@@ -118,7 +144,8 @@ public class AgencyAdminService {
     if (response.getEmbedded() != null) {
       var settings = agencySettingsService.toSettings(agency.getSettings());
       response.getEmbedded().setSettings(
-          agencyAdminControlsService.enrichSettingsWithAgencyAdminControls(settings));
+          agencyAdminControlsService.enrichSettingsWithAgencyAdminControls(
+              settings, agency.getTenantId(), agency.isTeamAgency()));
     }
   }
 
@@ -170,7 +197,7 @@ public class AgencyAdminService {
 
     var savedAgency = agencyDTO.getReservedAgencyId() == null
         ? saveWithReservationGuard(agency)
-        : saveWithReservedId(agency, agencyDTO.getReservedAgencyId());
+        : saveWithReservedId(agency, agencyDTO.getReservedAgencyId(), agencyDTO.getReservationToken());
     agencyService.provisionMatrixCredentials(savedAgency);
     enrichWithAgencyTopicsIfTopicFeatureEnabled(savedAgency);
     this.appointmentService.syncAgencyDataToAppointmentService(savedAgency);
@@ -192,6 +219,7 @@ public class AgencyAdminService {
     return agencyCreationTransaction.execute(status -> {
       var savedAgency = agencyRepository.save(agency);
       agencyIdAllocationService.guardAssignmentAgainstOpenReservations(savedAgency.getId());
+      recordCaseSharingAtCreation(savedAgency);
       return savedAgency;
     });
   }
@@ -212,13 +240,25 @@ public class AgencyAdminService {
    * guard exists to arbitrate a <em>generated</em> ID against open reservations. On this path the
    * reservation is the thing being consumed, and re-inserting it would collide with itself.
    */
-  private Agency saveWithReservedId(Agency agency, Long reservedAgencyId) {
+  private Agency saveWithReservedId(Agency agency, Long reservedAgencyId, String proof) {
     return agencyCreationTransaction.execute(status -> {
-      agencyIdAllocationService.claimReservedId(
-          reservedAgencyId, agency.getTenantId(), agency.getName());
+      if (taskIdentity != null && taskIdentity.current("CONFIG_WIZARD")) {
+        agencyIdAllocationService.claimReservedId(reservedAgencyId, agency.getTenantId(), agency.getName(), proof, true);
+      } else {
+        agencyIdAllocationService.claimReservedId(reservedAgencyId, agency.getTenantId(), agency.getName());
+      }
       agency.setId(reservedAgencyId);
-      return agencyRepository.save(agency);
+      var savedAgency = agencyRepository.save(agency);
+      recordCaseSharingAtCreation(savedAgency);
+      return savedAgency;
     });
+  }
+
+  /** ORISO-Frontend#2494: the log starts with the model a centre is created under. */
+  private void recordCaseSharingAtCreation(Agency savedAgency) {
+    caseSharingChangeRecorder.recordCreation(
+        savedAgency.getId(), savedAgency.getTenantId(),
+        ownCaseSharingMode(savedAgency.getSettings()), savedAgency.isTeamAgency());
   }
 
   private void setTenantIdOnCreate(AgencyDTO agencyDTO, Agency agency) {
@@ -343,17 +383,30 @@ public class AgencyAdminService {
   @Transactional
   public AgencyAdminFullResponseDTO updateAgency(Long agencyId, UpdateAgencyDTO updateAgencyDTO) {
     var agency = agencyRepository.findLockedById(agencyId).orElseThrow(NotFoundException::new);
-    applySettingsUpdate(updateAgencyDTO);
+    // Validation/OSIV may have loaded this entity before another request changed its status.
+    // Acquire a fresh snapshot before merging metadata; a lock alone leaves managed fields stale.
+    entityManager.refresh(agency, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    agencyAdminControlsService.assertSettingsUpdateAllowed(
+        agencySettingsService.toSettings(agency.getSettings()), updateAgencyDTO.getSettings(), agency.getTenantId());
     // Read the stored wording before the merge overwrites it: what makes an agency-level save a
     // publish is that the wording CHANGED, and afterwards there is nothing left to compare against.
     final var storedDpp = agency.getContentDpp();
     final var storedConsent = agency.getConsentText();
     final var storedImprint = agency.getContentImprint();
+    // ORISO-Frontend#2494: the own case sharing mode before the merge overwrites the stored settings.
+    final var storedCaseSharingMode = ownCaseSharingMode(agency.getSettings());
+    final var storedTeamAgency = agency.isTeamAgency();
     var updatedAgency = agencyRepository.save(mergeAgencies(agency, updateAgencyDTO));
+    alignTeamAgencyWithOwnCaseSharingMode(updatedAgency, storedCaseSharingMode);
     enrichWithAgencyTopicsIfTopicFeatureEnabled(updatedAgency);
     this.appointmentService.syncAgencyDataToAppointmentService(updatedAgency);
     agencyRepository.flush();
     recordAgencyLegalTextVersions(updatedAgency, storedDpp, storedConsent, storedImprint);
+    caseSharingChangeRecorder.recordIfEffectiveModelChanged(
+        updatedAgency.getId(), updatedAgency.getTenantId(),
+        storedCaseSharingMode, storedTeamAgency,
+        ownCaseSharingMode(updatedAgency.getSettings()), updatedAgency.isTeamAgency(),
+        AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
     return buildAgencyAdminFullResponse(updatedAgency);
   }
 
@@ -395,14 +448,6 @@ public class AgencyAdminService {
           agency.getTenantId(),
           agency.getContentImprint(),
           null);
-    }
-  }
-
-  private void applySettingsUpdate(UpdateAgencyDTO updateAgencyDTO) {
-    if (updateAgencyDTO.getSettings() != null
-        && updateAgencyDTO.getSettings().getAgencyAdminControls() != null) {
-      agencyAdminControlsService.updateControls(
-          updateAgencyDTO.getSettings().getAgencyAdminControls());
     }
   }
 
@@ -448,9 +493,14 @@ public class AgencyAdminService {
 
   private String resolveSettingsForUpdate(Agency agency, UpdateAgencyDTO updateAgencyDTO) {
     if (updateAgencyDTO.getSettings() != null) {
-      return agencySettingsService.toSettingsJson(
+      var settings = agencySettingsService.keepStoredCaseSharingMode(
           agencySettingsService.keepStoredCounsellorTopicPermission(
-              updateAgencyDTO.getSettings(), agency.getSettings()));
+              updateAgencyDTO.getSettings(), agency.getSettings()),
+          agency.getSettings());
+      return agencySettingsService.toSettingsJson(
+          agencySettingsService.keepStoredLiveChatFurtherCounselling(
+              settings, agency.getSettings(),
+              authenticatedUser.isTenantSuperAdmin()));
     }
     return agency.getSettings();
   }
@@ -538,6 +588,7 @@ public class AgencyAdminService {
         .agencyLogo(updateAgencyDTO.getAgencyLogo())
         .matrixUserId(agency.getMatrixUserId())
         .matrixPassword(agency.getMatrixPassword())
+        .matrixAccountProvisioned(agency.isMatrixAccountProvisioned())
         .settings(resolveSettingsForUpdate(agency, updateAgencyDTO))
         .contentDpp(
             resolveLegalTextForUpdate(
@@ -590,8 +641,10 @@ public class AgencyAdminService {
    * @param agencyId      the agency id
    * @param agencyTypeDTO the request dto containing the agency type
    */
+  @Transactional
   public void changeAgencyType(Long agencyId, AgencyTypeRequestDTO agencyTypeDTO) {
     var agency = findAgencyById(agencyId);
+    entityManager.refresh(agency, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
     boolean isTeamAgency = TEAM_AGENCY.equals(agencyTypeDTO.getAgencyType());
     if (isTeamAgency == agency.isTeamAgency()) {
       throw new ConflictException(
@@ -599,21 +652,102 @@ public class AgencyAdminService {
     }
     this.userAdminService
         .adaptRelatedConsultantsForChange(agencyId, agencyTypeDTO.getAgencyType().getValue());
+    boolean storedTeamAgency = agency.isTeamAgency();
     agency.setTeamAgency(isTeamAgency);
     this.agencyRepository.save(agency);
+    var ownMode = ownCaseSharingMode(agency.getSettings());
+    caseSharingChangeRecorder.recordIfEffectiveModelChanged(
+        agency.getId(), agency.getTenantId(), ownMode, storedTeamAgency, ownMode, isTeamAgency,
+        AgencyCaseSharingChangeSource.AGENCY_TYPE);
   }
 
   /**
-   * Deletes the provided agency.
+   * ORISO-Frontend#2494: "Teamberatung" under Funktionszugriff is the only switch the admin offers
+   * for team counselling, but UserService decides a team case by the centre's type ({@code
+   * teamAgency}), and only the type change marks the counsellors and stamps the running cases. So
+   * choosing Teamberatung makes the centre a team centre, and leaving Teamberatung makes it a
+   * default centre again, through the same UserService call as {@link #changeAgencyType}. Any other
+   * change leaves the type alone: a legacy centre with both on keeps its type.
+   */
+  private void alignTeamAgencyWithOwnCaseSharingMode(
+      Agency agency, AgencyCaseSharingMode storedMode) {
+    var ownMode = ownCaseSharingMode(agency.getSettings());
+    if (ownMode == storedMode) {
+      return;
+    }
+    boolean team;
+    if (ownMode == AgencyCaseSharingMode.TEAM_COUNSELLING) {
+      team = true;
+    } else if (storedMode == AgencyCaseSharingMode.TEAM_COUNSELLING) {
+      team = false;
+    } else {
+      return;
+    }
+    if (team == agency.isTeamAgency()) {
+      return;
+    }
+    // UserService stamps the running cases with the pre-switch mode, which it still reads: this
+    // transaction has not committed the new one yet
+    userAdminService.adaptRelatedConsultantsForChange(
+        agency.getId(), (team ? TEAM_AGENCY : DEFAULT_AGENCY).getValue());
+    agency.setTeamAgency(team);
+    agencyRepository.save(agency);
+  }
+
+  /** The centre's own mode for the case sharing log; unreadable settings never fail a save. */
+  private AgencyCaseSharingMode ownCaseSharingMode(String settingsJson) {
+    try {
+      var settings = agencySettingsService.toSettings(settingsJson);
+      return settings == null ? null : settings.getCaseSharingMode();
+    } catch (RuntimeException e) {
+      log.warn("Stored settings unreadable; case sharing log treats the own mode as unset", e);
+      return null;
+    }
+  }
+
+  /**
+   * Deletes an agency with everything that belongs to it (ORISO-Admin#1524, rule 4 of the deletion
+   * epic ORISO-Admin#1520: cascade instead of blocking). The agency is taken offline and marked in
+   * its own transaction first; then UserService marks its accounts, closes its enquiries, revokes
+   * its invitations and stops its group chats, with the deleting admin's token. The nightly jobs
+   * remove the rest. Deleting an agency already in deletion repeats only the UserService part,
+   * which picks up what was not done before.
    *
    * @param agencyId agency ID
+   * @return what UserService did, and what it could not
    */
-  public void deleteAgency(Long agencyId) {
-    var agency = this.findAgencyById(agencyId);
-    this.deleteAgencyValidator.validate(agency);
-    agency.setDeleteDate(LocalDateTime.now(ZoneOffset.UTC));
-    this.agencyRepository.save(agency);
-    this.appointmentService.deleteAgency(agency);
+  public AgencyDeletionResultDTO deleteAgency(Long agencyId) {
+    // Existence and the caller's tenant are checked here, before anything is changed.
+    findAgencyById(agencyId);
+    assertUserServiceWillCascade(agencyId);
+    agencyDeletionMarker.mark(agencyId);
+    try {
+      return AgencyDeletionResults.from(userAdminService.markAgencyContentsForDeletion(agencyId));
+    } catch (RestClientException e) {
+      log.error("Agency {} is marked, but what belongs to it could not be marked yet", agencyId, e);
+      throw new ResponseStatusException(
+          HttpStatus.SERVICE_UNAVAILABLE,
+          "The agency is offline and marked for deletion; its accounts could not be marked yet",
+          e);
+    }
+  }
+
+  /**
+   * Asks UserService for the deletion preview with the caller's token before anything is marked.
+   * UserService checks the same role and reach as the cascade, so an admin it would refuse, or a
+   * UserService that cannot be reached, leaves the agency untouched instead of offline and marked
+   * with nothing else deleted.
+   */
+  private void assertUserServiceWillCascade(Long agencyId) {
+    try {
+      userAdminService.getAgencyDeletionPreview(agencyId);
+    } catch (HttpClientErrorException.Forbidden | HttpClientErrorException.Unauthorized e) {
+      throw new AccessDeniedException("UserService refuses to delete what belongs to this agency");
+    } catch (RestClientException e) {
+      log.error("Could not ask UserService about deleting agency {}; not deleting it", agencyId, e);
+      throw new ResponseStatusException(
+          HttpStatus.SERVICE_UNAVAILABLE, "Could not check what belongs to the agency", e);
+    }
   }
 
   /**

@@ -159,4 +159,35 @@ class AgencyTopicDepartmentConstraintRepositoryTest {
     assertThat(em.find(AgencyTopic.class, id).getPublicationStatusImprint())
         .isEqualTo(PublicationStatus.DRAFT);
   }
+
+  @Test
+  void persist_Should_keepTheDraftColumnsApartFromThePublishedText() {
+    // ORISO-Admin#1724: a department's draft lives in its own columns, so saving one can never
+    // overwrite the published wording the public is served.
+    Agency agency = persistAgency("Zentrum Entwurfsspalten");
+    var savedAt = LocalDateTime.of(2026, 12, 4, 10, 15, 30, 123456000);
+    AgencyTopic department = department(agency, 7L);
+    department.setContentDpp("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+    department.setContentDppDraft("{\"de\":\"<p>entwurf</p>\"}");
+    department.setConsentTextDraft("{\"de\":\"entwurf\"}");
+    department.setDppDraftSavedAt(savedAt);
+    department.setContentImprint("{\"de\":\"<p>impressum live</p>\"}");
+    department.setPublicationStatusImprint(PublicationStatus.PUBLISHED);
+    department.setContentImprintDraft("{\"de\":\"<p>impressum entwurf</p>\"}");
+    department.setImprintDraftSavedAt(savedAt);
+
+    Long id = em.persistFlushFind(department).getId();
+    em.clear();
+
+    AgencyTopic reloaded = em.find(AgencyTopic.class, id);
+    assertThat(reloaded.getContentDpp()).isEqualTo("{\"de\":\"<p>live</p>\"}");
+    assertThat(reloaded.getContentDppDraft()).isEqualTo("{\"de\":\"<p>entwurf</p>\"}");
+    assertThat(reloaded.getConsentTextDraft()).isEqualTo("{\"de\":\"entwurf\"}");
+    assertThat(reloaded.getDppDraftSavedAt()).isEqualTo(savedAt);
+    assertThat(reloaded.getContentImprint()).isEqualTo("{\"de\":\"<p>impressum live</p>\"}");
+    assertThat(reloaded.getContentImprintDraft())
+        .isEqualTo("{\"de\":\"<p>impressum entwurf</p>\"}");
+    assertThat(reloaded.getImprintDraftSavedAt()).isEqualTo(savedAt);
+  }
 }

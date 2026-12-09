@@ -18,6 +18,7 @@ import de.caritas.cob.agencyservice.api.tenant.TenantContext;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.api.validation.InputSanitizer;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -52,11 +53,14 @@ public class DepartmentImprintService {
   private final @NonNull LegalTextVersionService legalTextVersionService;
 
   /**
-   * Sanitises and stores the department's imprint for the given agency × topic. When {@code
-   * publish} is true the imprint is marked {@link PublicationStatus#PUBLISHED}, otherwise it is
-   * kept as a {@link PublicationStatus#DRAFT} (draft-save).
+   * Sanitises and stores the department's imprint for the given agency × topic.
    *
-   * @return the resulting publication status
+   * <p>{@code publish=true} makes the text the department's published imprint, promotes and clears
+   * any pending draft and records a version. {@code publish=false} only stores a draft next to the
+   * published text (ORISO-Admin#1724): what the public is served, the published wording and the
+   * version history stay exactly as they were.
+   *
+   * @return the imprint's publication status afterwards — a draft-save leaves it unchanged
    */
   @Transactional
   public PublicationStatus publishDepartmentImprint(
@@ -71,47 +75,74 @@ public class DepartmentImprintService {
     assertCallerTenantMatches(department.getAgency());
 
     var sanitizedJson = legalContentSanitizer.sanitizeToJson(content);
-    final var wasPublished =
-        department.getPublicationStatusImprint() == PublicationStatus.PUBLISHED;
-    var status = publish ? PublicationStatus.PUBLISHED : PublicationStatus.DRAFT;
+    var now = LocalDateTime.now();
+
+    if (!publish) {
+      // ORISO-Admin#1724: the draft is stored beside the published imprint, never in it, and the
+      // reference to a shared object is kept — the public keeps seeing what it saw before.
+      department.setContentImprintDraft(sanitizedJson);
+      department.setImprintDraftSavedAt(now.truncatedTo(ChronoUnit.MICROS));
+      department.setUpdateDate(now);
+      agencyTopicRepository.save(department);
+      // ADR-021 decision 3: a draft-save writes no version and closes none.
+      return publicStatus(department);
+    }
 
     // ADR-014 amendment 2026-07-28: never write through to the referenced shared object. The 0026
     // backfill merged byte-identical departments onto one row, so writing through would silently
     // republish every sibling Fachbereich. Publishing means "this department leaves the shared
-    // text": the reference is dropped and the text becomes the department's own. A draft keeps the
-    // reference, so the public still resolves the inherited text until the admin publishes.
-    if (publish) {
-      department.setImprint(null);
-    }
+    // text": the reference is dropped and the text becomes the department's own.
+    department.setImprint(null);
     department.setContentImprint(sanitizedJson);
-    department.setPublicationStatusImprint(status);
-    department.setUpdateDate(LocalDateTime.now());
+    department.setPublicationStatusImprint(PublicationStatus.PUBLISHED);
+    clearDraft(department);
+    department.setUpdateDate(now);
     agencyTopicRepository.save(department);
 
     // ADR-021 decision 3: the imprint gets the same history as the DPP. It is an information duty,
     // never a consent gate (decision 7), but "which imprint was reachable when" is still a question
     // the platform has to be able to answer.
-    if (publish) {
-      legalTextVersionService.recordPublication(
-          LegalTextLevel.DEPARTMENT,
-          department.getId(),
-          LegalTextKind.IMPRINT,
-          department.getAgency() == null ? null : department.getAgency().getTenantId(),
-          sanitizedJson,
-          // An imprint is an information duty, never consent-bearing (ADR-021 decision 7).
-          null);
-    } else if (wasPublished) {
-      legalTextVersionService.supersedeCurrent(
-          LegalTextLevel.DEPARTMENT, department.getId(), LegalTextKind.IMPRINT);
-    }
+    legalTextVersionService.recordPublication(
+        LegalTextLevel.DEPARTMENT,
+        department.getId(),
+        LegalTextKind.IMPRINT,
+        department.getAgency() == null ? null : department.getAgency().getTenantId(),
+        sanitizedJson,
+        // An imprint is an information duty, never consent-bearing (ADR-021 decision 7).
+        null);
 
-    return status;
+    return PublicationStatus.PUBLISHED;
   }
 
   /**
-   * Reads the department's stored imprint (content + status) to prefill the admin editor. Same
-   * authorisation as the write path: restricted admins scoped to their own agencies plus the
-   * cross-tenant guard.
+   * Discards the department's pending imprint draft; the published imprint, its status and its
+   * history are untouched. Mirrors {@code
+   * DepartmentDataProtectionService#discardDepartmentDataPrivacyDraft}, including clearing a legacy
+   * inline draft.
+   */
+  @Transactional
+  public void discardDepartmentImprintDraft(Long agencyId, Long topicId) {
+    assertRestrictedAdminOwnsAgency(agencyId);
+
+    AgencyTopic department =
+        agencyTopicRepository
+            .findByAgency_IdAndTopicId(agencyId, topicId)
+            .orElseThrow(NotFoundException::new);
+
+    assertCallerTenantMatches(department.getAgency());
+
+    if (hasLegacyInlineDraft(department)) {
+      department.setContentImprint(null);
+    }
+    clearDraft(department);
+    department.setUpdateDate(LocalDateTime.now());
+    agencyTopicRepository.save(department);
+  }
+
+  /**
+   * Reads the department's imprint to prefill the admin editor: the pending draft when there is
+   * one, otherwise the stored text. Same authorisation as the write path: restricted admins scoped
+   * to their own agencies plus the cross-tenant guard.
    */
   @Transactional(readOnly = true)
   public DepartmentImprintView getDepartmentImprint(Long agencyId, Long topicId) {
@@ -124,13 +155,48 @@ public class DepartmentImprintService {
 
     assertCallerTenantMatches(department.getAgency());
 
+    if (department.getContentImprintDraft() != null) {
+      return new DepartmentImprintView(
+          department.getContentImprintDraft(),
+          publicStatus(department),
+          true,
+          department.getImprintDraftSavedAt());
+    }
+
     LegalText referenced = department.getImprint();
     if (referenced != null && !hasPendingDraft(department, referenced)) {
       return new DepartmentImprintView(
           referenced.getContent(), referenced.getPublicationStatus());
     }
+    boolean legacyDraft = hasLegacyInlineDraft(department);
     return new DepartmentImprintView(
-        department.getContentImprint(), department.getPublicationStatusImprint());
+        department.getContentImprint(),
+        department.getPublicationStatusImprint(),
+        legacyDraft,
+        legacyDraft ? department.getUpdateDate() : null);
+  }
+
+  /** What the public is served at this level (ADR-014: a reference decides by its own status). */
+  private static PublicationStatus publicStatus(AgencyTopic department) {
+    LegalText referenced = department.getImprint();
+    return referenced != null
+        ? referenced.getPublicationStatus()
+        : department.getPublicationStatusImprint();
+  }
+
+  private static void clearDraft(AgencyTopic department) {
+    department.setContentImprintDraft(null);
+    department.setImprintDraftSavedAt(null);
+  }
+
+  /** A draft saved inline before the draft columns existed; see the DPP counterpart. */
+  private boolean hasLegacyInlineDraft(AgencyTopic department) {
+    if (department.getContentImprint() == null
+        || department.getPublicationStatusImprint() != PublicationStatus.DRAFT) {
+      return false;
+    }
+    LegalText referenced = department.getImprint();
+    return referenced == null || hasPendingDraft(department, referenced);
   }
 
   /**

@@ -5,6 +5,7 @@ import de.caritas.cob.agencyservice.api.authorization.Authority.AuthorityValue;
 import de.caritas.cob.agencyservice.config.security.AuthorisationService;
 import de.caritas.cob.agencyservice.config.security.JwtAuthConverter;
 import de.caritas.cob.agencyservice.config.security.JwtAuthConverterProperties;
+import de.caritas.cob.agencyservice.config.security.TechnicalServiceIdentity;
 import de.caritas.cob.agencyservice.filter.HttpTenantFilter;
 import de.caritas.cob.agencyservice.filter.StatelessCsrfFilter;
 import jakarta.annotation.Nullable;
@@ -41,7 +42,12 @@ public class SecurityConfig {
   @Autowired
   AuthorisationService authorisationService;
   @Autowired
+  private de.caritas.cob.agencyservice.config.security.TaskServiceIdentity taskServiceIdentity;
+  @Autowired
   JwtAuthConverterProperties jwtAuthConverterProperties;
+
+  @Autowired
+  TechnicalServiceIdentity technicalServiceIdentity;
 
 
   @Value("${csrf.cookie.property}")
@@ -89,6 +95,11 @@ public class SecurityConfig {
             .requestMatchers("/agencies").permitAll()
             .requestMatchers(HttpMethod.GET, "/agencyadmin/agencies", "/agencyadmin/agencies/")
             .hasAuthority(AuthorityValue.SEARCH_AGENCIES)
+            // ORISO-Frontend#2494: the case sharing change log mirrors the agency search above, same
+            // authority; the query reuses the search's tenant and restricted-admin scope.
+            .requestMatchers(HttpMethod.GET, "/agencyadmin/agencies/case-sharing-changes",
+                "/agencyadmin/agencies/case-sharing-changes/")
+            .hasAuthority(AuthorityValue.SEARCH_AGENCIES)
             // Both variants are required: Spring Boot 4 defaults setUseTrailingSlashMatch(false),
             // and the later "/agencies/**" permitAll would otherwise let "/agencies/by-tenant/"
             // through anonymously — bypassing SEARCH_AGENCIES_WITHIN_TENANT.
@@ -109,39 +120,68 @@ public class SecurityConfig {
             // blanket /agencyadmin/** rule below answers 403 before the method-level rule is
             // ever evaluated.
             .requestMatchers(HttpMethod.POST, "/agencyadmin/agencies", "/agencyadmin/agencies/")
-            .hasAnyAuthority(AuthorityValue.AGENCY_ADMIN, AuthorityValue.RESTRICTED_AGENCY_ADMIN,
-                AuthorityValue.TECHNICAL_USER)
+            .access(legacyOrTask("CONFIG_WIZARD", AuthorityValue.AGENCY_ADMIN, AuthorityValue.RESTRICTED_AGENCY_ADMIN, AuthorityValue.TECHNICAL_USER))
             // UserService releases reservations of revoked/expired invites from a scheduler as
             // the technical user (ORISO-Helm#367). The method then limits that identity to
             // reservations that were never consumed.
             .requestMatchers(HttpMethod.DELETE, "/agencyadmin/agencyids/reservations/*",
                 "/agencyadmin/agencyids/reservations/*/")
-            .hasAnyAuthority(AuthorityValue.AGENCY_ADMIN, AuthorityValue.RESTRICTED_AGENCY_ADMIN,
-                AuthorityValue.TECHNICAL_USER)
+            .access(legacyOrTask("INVITE_RESERVATIONS", AuthorityValue.AGENCY_ADMIN, AuthorityValue.RESTRICTED_AGENCY_ADMIN, AuthorityValue.TECHNICAL_USER))
             // UserService re-checks an invite's agency when the anonymous invitee accepts
             // (ORISO-Admin#1026); only this view carries the delete date. One agency by ID, no
             // search and no sub-resources.
             .requestMatchers(HttpMethod.GET, "/agencyadmin/agencies/{agencyId:\\d+}",
                 "/agencyadmin/agencies/{agencyId:\\d+}/")
-            .hasAnyAuthority(AuthorityValue.AGENCY_ADMIN, AuthorityValue.RESTRICTED_AGENCY_ADMIN,
-                AuthorityValue.TECHNICAL_USER)
+            .access(legacyOrTask("CONFIG_WIZARD", AuthorityValue.AGENCY_ADMIN, AuthorityValue.RESTRICTED_AGENCY_ADMIN, AuthorityValue.TECHNICAL_USER))
+                        .requestMatchers(HttpMethod.GET, "/agencyadmin/agencyids/*/availability")
+            .access(legacyOrTask("INVITE_RESERVATIONS", AuthorityValue.AGENCY_ADMIN))
+            .requestMatchers(HttpMethod.POST, "/agencyadmin/agencyids/reservations")
+            .access(legacyOrTask("INVITE_RESERVATIONS", AuthorityValue.AGENCY_ADMIN))
             .requestMatchers("/agencyadmin", "/agencyadmin/", "/agencyadmin/**")
             .hasAnyAuthority(AuthorityValue.AGENCY_ADMIN, AuthorityValue.RESTRICTED_AGENCY_ADMIN)
             // /agencies/topics enriches via an authenticated ConsultingTypeService call and is
             // only used by logged-in clients; anonymous access must 401 here instead of NPE-500ing
             // in the request-scoped AuthenticatedUser bean.
             .requestMatchers("/agencies/topics", "/agencies/topics/").authenticated()
+            // Statistics names (ORISO-UserService#1666): must be authenticated before the
+            // "/agencies/**" permitAll below; the method rule decides reader vs. platform admin.
+            .requestMatchers("/agencies/statistics/names", "/agencies/statistics/names/")
+            .authenticated()
             .requestMatchers("/agencies/**").permitAll()
+            .requestMatchers(HttpMethod.GET, "/internal/agencies/*/contact-details")
+            .access(legacyOrTask("NOTIFICATION_DISPATCH", AuthorityValue.TECHNICAL_USER))
+            .requestMatchers(HttpMethod.GET, "/internal/agencies/*/matrix-service-account")
+            .access(legacyOrTask("MATRIX_AGENCY", AuthorityValue.TECHNICAL_USER))
+            .requestMatchers(HttpMethod.POST, "/internal/agencies/*/matrix-service-account")
+            .access(legacyOrTask("MATRIX_AGENCY_PROVISION", AuthorityValue.TECHNICAL_USER))
             .requestMatchers("/internal/agencies/**").hasAuthority(AuthorityValue.TECHNICAL_USER)
+            // OBP 2.1 #130: UserService pulls finished agency purges into its deletion log. Only
+            // the RUNTIME task actor (FIVE_ACTORS mode) may read or acknowledge; there is no
+            // legacy technical-user fallback.
+            .requestMatchers("/internal/deletion-audit-outbox",
+                "/internal/deletion-audit-outbox/**")
+            .access((authentication, context) ->
+                new org.springframework.security.authorization.AuthorizationDecision(
+                    taskServiceIdentity.allows(authentication.get(), "DELETION_AUDIT_READ")))
             .anyRequest().denyAll())
         .oauth2ResourceServer(oauth2 -> oauth2.jwt(
             jwt -> jwt.jwtAuthenticationConverter(jwtAuthConverter())));
     return httpSecurity.build();
   }
 
+  private org.springframework.security.authorization.AuthorizationManager<org.springframework.security.web.access.intercept.RequestAuthorizationContext> legacyOrTask(String task, String... authorities) {
+    return (authentication, context) -> {
+      var caller = authentication.get();
+      boolean legacy = caller != null && caller.getAuthorities().stream()
+          .anyMatch(granted -> java.util.Arrays.asList(authorities).contains(granted.getAuthority()));
+      return new org.springframework.security.authorization.AuthorizationDecision(legacy || ("MATRIX_AGENCY_PROVISION".equals(task) ? taskServiceIdentity.allowsMatrixProvision(caller) : taskServiceIdentity.allows(caller, task)));
+    };
+  }
+
   @Bean
   public JwtAuthConverter jwtAuthConverter() {
-    return new JwtAuthConverter(jwtAuthConverterProperties, authorisationService);
+    return new JwtAuthConverter(jwtAuthConverterProperties, authorisationService,
+        technicalServiceIdentity, taskServiceIdentity);
   }
 
 

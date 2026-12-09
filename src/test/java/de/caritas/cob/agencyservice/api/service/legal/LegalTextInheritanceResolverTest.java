@@ -126,6 +126,23 @@ class LegalTextInheritanceResolverTest {
   }
 
   @Test
+  void resolveDpp_Should_keepServingThePublishedText_When_aDraftIsPending() {
+    // ORISO-Admin#1724: a pending draft on a published Fachbereich never reaches the public.
+    var department = department(agency("{\"de\":\"agency\"}", null, null));
+    department.setContentDpp("{\"de\":\"department live\"}");
+    department.setConsentText("{\"de\":\"live {{legal_links}}\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+    department.setContentDppDraft("{\"de\":\"department draft\"}");
+    department.setConsentTextDraft("{\"de\":\"draft {{legal_links}}\"}");
+
+    var resolved = resolver.resolveDpp(department);
+
+    assertThat(resolved.content()).contains("department live").doesNotContain("draft");
+    assertThat(resolved.consentText()).contains("live").doesNotContain("draft");
+    assertThat(resolved.sourceLevel()).isEqualTo(LegalTextSourceLevel.DEPARTMENT);
+  }
+
+  @Test
   void resolveDpp_Should_preferAReferencedSharedObject_overTheInlineColumn() {
     var department = department(agency("{\"de\":\"agency\"}", null, null));
     department.setContentDpp("{\"de\":\"stale inline leftover\"}");
@@ -185,6 +202,42 @@ class LegalTextInheritanceResolverTest {
     assertThat(resolved.sourceLevel()).isEqualTo(LegalTextSourceLevel.AGENCY);
     assertThat(resolved.consentText()).contains("agency consent");
     assertThat(resolved.versionId()).isEqualTo(300L);
+  }
+
+  // ------------------------------------------- ORISO-Admin#132: follow the Träger text
+
+  @Test
+  void resolveDpp_Should_followTheTraegerText_When_theAgencyTextWasEmptiedToAnEmptyLanguageEntry() {
+    // An admin empties a text by sending {"de": ""} (AgencyAdminService), so the stored column is a
+    // non-blank JSON string without any wording. That is "no own text", not "own text of nothing":
+    // the Träger text keeps applying.
+    singleDomainMultitenancy(true);
+    tenantMayOverridePlatformText(true);
+    when(tenantService.getRestrictedTenantDataByTenantId(3L))
+        .thenReturn(tenantWith("<p>Träger-DSE</p>"));
+
+    var resolved = resolver.resolveDpp(department(agency("{\"de\":\"\"}", null, null)));
+
+    assertThat(resolved.sourceLevel()).isEqualTo(LegalTextSourceLevel.TENANT);
+    assertThat(resolved.content()).contains("Träger-DSE");
+  }
+
+  @Test
+  void resolveImprint_Should_followTheTraegerText_When_theAgencyTextHasNoVisibleWording() {
+    singleDomainMultitenancy(true);
+    tenantMayOverridePlatformText(true);
+    when(tenantService.getRestrictedTenantDataByTenantId(3L))
+        .thenReturn(
+            new RestrictedTenantDTO()
+                .id(3L)
+                .content(
+                    new Content().impressumLanguages(Map.of("de", "<p>Träger-Impressum</p>"))));
+
+    var resolved =
+        resolver.resolveImprint(department(agency(null, "{\"de\":\"<p>&nbsp;</p>\"}", null)));
+
+    assertThat(resolved.sourceLevel()).isEqualTo(LegalTextSourceLevel.TENANT);
+    assertThat(resolved.content()).contains("Träger-Impressum");
   }
 
   // ---------------------------------------------------------------- levels 2 and 1

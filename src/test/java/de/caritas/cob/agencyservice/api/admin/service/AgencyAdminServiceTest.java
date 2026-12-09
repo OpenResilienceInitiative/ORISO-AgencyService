@@ -9,6 +9,7 @@ import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.Agency
 import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.TEAM_AGENCY;
 import static de.caritas.cob.agencyservice.testHelper.TestConstants.AGENCY_ID;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -30,7 +31,6 @@ import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyTopicEnrichme
 import de.caritas.cob.agencyservice.api.admin.service.agencyadmincontrol.AgencyAdminControlsService;
 import de.caritas.cob.agencyservice.api.admin.service.agency.DataProtectionConverter;
 import de.caritas.cob.agencyservice.api.admin.service.agency.DemographicsConverter;
-import de.caritas.cob.agencyservice.api.admin.validation.DeleteAgencyValidator;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.ConflictException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.NotFoundException;
 import de.caritas.cob.agencyservice.api.admin.service.legal.ConsentTextService;
@@ -82,6 +82,9 @@ class AgencyAdminServiceTest {
   AgencyAdminService agencyAdminService;
 
   @Mock
+  jakarta.persistence.EntityManager entityManager;
+
+  @Mock
   AgencyRepository agencyRepository;
 
   @Mock
@@ -91,7 +94,10 @@ class AgencyAdminServiceTest {
   UserAdminService userAdminService;
 
   @Mock
-  DeleteAgencyValidator deleteAgencyValidator;
+  AgencyDeletionMarker agencyDeletionMarker;
+
+  @Mock
+  DeletionAuditReporter deletionAuditReporter;
 
   @Mock
   AgencyTopicMergeService mergeService;
@@ -144,6 +150,10 @@ class AgencyAdminServiceTest {
   @Mock
   OneTopicPerAgencyPolicy oneTopicPerAgencyPolicy;
 
+  @Mock
+  de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeRecorder
+      caseSharingChangeRecorder;
+
   @Captor
   private ArgumentCaptor<Agency> agencyArgumentCaptor;
 
@@ -151,6 +161,7 @@ class AgencyAdminServiceTest {
 
   @BeforeEach
   public void setup() {
+    ReflectionTestUtils.setField(agencyAdminService, "entityManager", entityManager);
     // Mockito's @InjectMocks cannot decide between the two mocks for the
     // AgencyRepository-typed constructor parameter (AgencyTenantUnawareRepository is a subtype),
     // so it can silently wire the tenant-unaware mock into the tenant-aware field and the stubs
@@ -173,7 +184,8 @@ class AgencyAdminServiceTest {
     // (see findAgencyById_Should_useTenantUnawareRepository_*) override this
     // to null or 0L explicitly (#265).
     Mockito.lenient().when(authenticatedUser.getTenantId()).thenReturn(1L);
-    Mockito.lenient().when(agencyAdminControlsService.enrichSettingsWithAgencyAdminControls(any()))
+    Mockito.lenient()
+        .when(agencyAdminControlsService.enrichSettingsWithAgencyAdminControls(any(), any()))
         .thenAnswer(invocation -> invocation.getArgument(0) != null
             ? invocation.getArgument(0)
             : new Settings());
@@ -215,6 +227,26 @@ class AgencyAdminServiceTest {
         is("RELATIVE_COUNSELLING,SELF_COUNSELLING,PARENTAL_COUNSELLING"));
     verify(dataProtectionConverter).convertToEntity(Mockito.any(DataProtectionDTO.class),
         Mockito.any(Agency.AgencyBuilder.class));
+  }
+
+  @Test
+  void createAgency_Should_logTheModelTheCentreStartsWith() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    agency.setCounsellingRelations(null);
+    clearDataProtection(agency);
+    agency.setTeamAgency(true);
+    agency.setSettings("{\"caseSharingMode\":\"NONE\"}");
+    ReflectionTestUtils.setField(agencyAdminService, "agencySettingsService", new AgencySettingsService());
+    var agencyDTO = this.easyRandom.nextObject(AgencyDTO.class);
+    agencyDTO.setReservedAgencyId(null);
+    agencyDTO.setConsultingType(1);
+    agencyDTO.setDataProtection(new DataProtectionDTO());
+    when(agencyRepository.save(any())).thenReturn(agency);
+
+    agencyAdminService.createAgency(agencyDTO);
+
+    verify(caseSharingChangeRecorder).recordCreation(agency.getId(), agency.getTenantId(),
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE, true);
   }
 
   @Test
@@ -372,6 +404,79 @@ class AgencyAdminServiceTest {
   }
 
   @Test
+  void updateAgency_Should_RejectAChangedOverrideThatContradictsItsStoredTenantsRequirement() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    clearDataProtection(agency);
+    agency.setCounsellingRelations(null);
+    agency.setTenantId(8L);
+    agency.setSettings("{}");
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    Mockito.lenient().when(agencyRepository.save(any())).thenReturn(agency);
+    var tenantService = mock(de.caritas.cob.agencyservice.api.service.TenantService.class);
+    var policy = new de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy()
+        .value(false).mode(de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode.ENFORCED);
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(8L)).thenReturn(
+        new de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO(
+            Map.of("featureVideoCallsOneOnOneChatsEnabled", policy), null, null).id(8L));
+    var controls = new AgencyAdminControlsService(tenantService,
+        new de.caritas.cob.agencyservice.api.admin.service.agencyadmincontrol.AgencyPermissionPolicyMapper());
+    ReflectionTestUtils.setField(agencyAdminService, "agencyAdminControlsService", controls);
+    ReflectionTestUtils.setField(agencyAdminService, "agencySettingsService", new AgencySettingsService());
+
+    assertThrows(org.springframework.security.access.AccessDeniedException.class,
+        () -> agencyAdminService.updateAgency(AGENCY_ID,
+            new UpdateAgencyDTO().name(agency.getName()).description(agency.getDescription())
+                .postcode(agency.getPostCode()).city(agency.getCity()).external(false)
+                .settings(new Settings().featureVideoCallsOneOnOneChatsEnabled(true))));
+
+    verify(agencyRepository, never()).save(any());
+    verify(tenantService).getRestrictedTenantDataForPermissionPolicies(8L);
+    Mockito.verifyNoMoreInteractions(tenantService);
+  }
+
+  @Test
+  void updateAgency_Should_KeepStoredLiveChatFurtherCounselling_When_RestrictedAgencyAdminSaves() {
+    var agency = agencyWithLiveChatFurtherCounselling("{\"featureLiveChatFurtherCounsellingEnabled\":false}");
+    when(authenticatedUser.isTenantSuperAdmin()).thenReturn(false);
+
+    agencyAdminService.updateAgency(AGENCY_ID, updateWithSettings(agency,
+        new Settings().featureLiveChatFurtherCounsellingEnabled(true)));
+
+    verify(agencyRepository).save(agencyArgumentCaptor.capture());
+    assertThat(agencyArgumentCaptor.getValue().getSettings(),
+        containsString("\"featureLiveChatFurtherCounsellingEnabled\":false"));
+  }
+
+  @Test
+  void updateAgency_Should_StoreLiveChatFurtherCounselling_When_TraegerOrPlatformAdminSaves() {
+    var agency = agencyWithLiveChatFurtherCounselling("{}");
+    when(authenticatedUser.isTenantSuperAdmin()).thenReturn(true);
+
+    agencyAdminService.updateAgency(AGENCY_ID, updateWithSettings(agency,
+        new Settings().featureLiveChatFurtherCounsellingEnabled(true)));
+
+    verify(agencyRepository).save(agencyArgumentCaptor.capture());
+    assertThat(agencyArgumentCaptor.getValue().getSettings(),
+        containsString("\"featureLiveChatFurtherCounsellingEnabled\":true"));
+  }
+
+  private Agency agencyWithLiveChatFurtherCounselling(String storedSettings) {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    clearDataProtection(agency);
+    agency.setCounsellingRelations(null);
+    agency.setSettings(storedSettings);
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyRepository.save(any())).thenReturn(agency);
+    ReflectionTestUtils.setField(agencyAdminService, "agencySettingsService", new AgencySettingsService());
+    return agency;
+  }
+
+  private static UpdateAgencyDTO updateWithSettings(Agency agency, Settings settings) {
+    return new UpdateAgencyDTO().name(agency.getName()).description(agency.getDescription())
+        .postcode(agency.getPostCode()).city(agency.getCity()).external(false).settings(settings);
+  }
+
+  @Test
   void updateAgency_Should_SaveAgencyMandatoryChanges_WhenAgencyIsFound() {
     var agency = this.easyRandom.nextObject(Agency.class);
     clearDataProtection(agency);
@@ -381,6 +486,7 @@ class AgencyAdminServiceTest {
     agency.setDataProtectionResponsibleEntity(DataProtectionResponsibleEntity.DATA_PROTECTION_OFFICER);
 
     agency.setCounsellingRelations(null);
+    agency.setMatrixAccountProvisioned(true);
     when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
     when(agencyRepository.save(any())).thenReturn(agency);
 
@@ -389,8 +495,9 @@ class AgencyAdminServiceTest {
     agencyAdminService.updateAgency(AGENCY_ID, updateAgencyDTO);
 
     verify(agencyRepository).save(agencyArgumentCaptor.capture());
-    var passedConsultingTypeId = agencyArgumentCaptor.getValue().getConsultingTypeId();
-    assertEquals(agency.getConsultingTypeId(), passedConsultingTypeId);
+    var updatedAgency = agencyArgumentCaptor.getValue();
+    assertEquals(agency.getConsultingTypeId(), updatedAgency.getConsultingTypeId());
+    assertEquals(true, updatedAgency.isMatrixAccountProvisioned());
   }
 
   @Test
@@ -730,6 +837,142 @@ class AgencyAdminServiceTest {
   }
 
   @Test
+  void updateAgency_Should_passOwnCaseSharingModeBeforeAndAfterToTheChangeLog() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    clearDataProtection(agency);
+    agency.setCounsellingRelations(null);
+    agency.setTeamAgency(false);
+    agency.setSettings("{\"caseSharingMode\":\"CASE_HANDOVER\"}");
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    ReflectionTestUtils.setField(agencyAdminService, "agencySettingsService", new AgencySettingsService());
+
+    agencyAdminService.updateAgency(AGENCY_ID, updateWithSettings(agency,
+        new Settings().caseSharingMode(
+            de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING)));
+
+    verify(caseSharingChangeRecorder).recordIfEffectiveModelChanged(
+        agency.getId(), agency.getTenantId(),
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER, false,
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING, true,
+        de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
+  }
+
+  private Agency agencyWithOwnMode(String mode, boolean teamAgency) {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    clearDataProtection(agency);
+    agency.setCounsellingRelations(null);
+    agency.setId(AGENCY_ID);
+    agency.setTeamAgency(teamAgency);
+    agency.setSettings(mode == null ? "{}" : "{\"caseSharingMode\":\"" + mode + "\"}");
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    ReflectionTestUtils.setField(agencyAdminService, "agencySettingsService", new AgencySettingsService());
+    return agency;
+  }
+
+  /** The agency as last saved: the update stores a merged copy, not the loaded entity. */
+  private Agency saveOwnMode(Agency agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode mode) {
+    agencyAdminService.updateAgency(AGENCY_ID, updateWithSettings(agency, new Settings().caseSharingMode(mode)));
+    verify(agencyRepository, org.mockito.Mockito.atLeastOnce()).save(agencyArgumentCaptor.capture());
+    return agencyArgumentCaptor.getValue();
+  }
+
+  @Test
+  void updateAgency_Should_makeTheCentreATeamCentre_When_TeamberatungIsChosen() {
+    var agency = agencyWithOwnMode("CASE_HANDOVER", false);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
+
+    verify(userAdminService).adaptRelatedConsultantsForChange(AGENCY_ID, "TEAM_AGENCY");
+    assertThat(saved.isTeamAgency(), is(true));
+  }
+
+  @Test
+  void updateAgency_Should_makeTheCentreADefaultCentre_When_TeamberatungIsLeft() {
+    var agency = agencyWithOwnMode("TEAM_COUNSELLING", true);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE);
+
+    verify(userAdminService).adaptRelatedConsultantsForChange(AGENCY_ID, "DEFAULT_AGENCY");
+    assertThat(saved.isTeamAgency(), is(false));
+  }
+
+  @Test
+  void updateAgency_Should_leaveTheType_When_TeamberatungIsNotInvolved() {
+    // a legacy centre with both on: choosing case handover again must not end its team cases
+    var agency = agencyWithOwnMode("NONE", true);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER);
+
+    verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+    assertThat(saved.isTeamAgency(), is(true));
+  }
+
+  @Test
+  void updateAgency_Should_leaveTheType_When_TheModeIsUnchanged() {
+    var agency = agencyWithOwnMode("TEAM_COUNSELLING", false);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
+
+    verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+  }
+
+  @Test
+  void updateAgency_Should_notCallUserService_When_TheCentreIsAlreadyATeamCentre() {
+    var agency = agencyWithOwnMode("CASE_HANDOVER", true);
+
+    var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
+
+    verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+    assertThat(saved.isTeamAgency(), is(true));
+  }
+
+  @Test
+  void changeAgencyType_Should_passTeamAgencyBeforeAndAfterToTheChangeLog() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    agency.setTeamAgency(false);
+    when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.of(agency));
+
+    agencyAdminService.changeAgencyType(AGENCY_ID, new AgencyTypeRequestDTO().agencyType(TEAM_AGENCY));
+
+    verify(caseSharingChangeRecorder).recordIfEffectiveModelChanged(
+        agency.getId(), agency.getTenantId(), null, false, null, true,
+        de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_TYPE);
+  }
+
+  @Test
+  void updateAgency_Should_saveAndLogTheChange_When_TenantDataIsUnavailable() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    clearDataProtection(agency);
+    agency.setCounsellingRelations(null);
+    agency.setTeamAgency(false);
+    agency.setSettings("{\"caseSharingMode\":\"CASE_HANDOVER\"}");
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+    ReflectionTestUtils.setField(agencyAdminService, "agencySettingsService", new AgencySettingsService());
+    var tenantService = mock(de.caritas.cob.agencyservice.api.service.TenantService.class);
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(any()))
+        .thenThrow(new org.springframework.web.client.RestClientException("TenantService down"));
+    var changeRepository = mock(
+        de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository.class);
+    ReflectionTestUtils.setField(agencyAdminService, "caseSharingChangeRecorder",
+        new de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeRecorder(
+            changeRepository, tenantService, authenticatedUser));
+    var changeCaptor = ArgumentCaptor.forClass(
+        de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChange.class);
+
+    agencyAdminService.updateAgency(AGENCY_ID, updateWithSettings(agency,
+        new Settings().caseSharingMode(
+            de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE)));
+
+    verify(agencyRepository).save(any());
+    verify(changeRepository).save(changeCaptor.capture());
+    assertThat(changeCaptor.getValue().getPreviousModel(), is("CASE_HANDOVER"));
+    assertThat(changeCaptor.getValue().getNewModel(), is("NONE"));
+  }
+
+  @Test
   void updateAgency_Should_storeAgencyWideLegalTexts_SanitizedNotVerbatim() {
     var agency = this.easyRandom.nextObject(Agency.class);
     clearDataProtection(agency);
@@ -905,14 +1148,104 @@ class AgencyAdminServiceTest {
   }
 
   @Test
-  void deleteAgency_Should_callDeleteAgencyValidatorAndSaveChangedAgency_When_AgencyIsFound() {
+  void deleteAgency_Should_markTheAgencyThenHaveUserServiceDeleteWhatBelongsToIt() {
     var agency = this.easyRandom.nextObject(Agency.class);
     when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(userAdminService.markAgencyContentsForDeletion(AGENCY_ID))
+        .thenReturn(
+            new de.caritas.cob.agencyservice.useradminservice.generated.web.model
+                    .AgencyDeletionResultDTO()
+                .complete(false)
+                .invites(1L)
+                .adviceSeekers(2L)
+                .keptAdviceSeekerSessions(3L)
+                .openEnquiries(4L)
+                .consultantsDeleted(5L)
+                .consultantsUnassigned(6L)
+                .agencyAdmins(7L)
+                .groupChats(8L)
+                .failures(
+                    List.of(
+                        new de.caritas.cob.agencyservice.useradminservice.generated.web.model
+                                .AgencyDeletionFailureDTO()
+                            .kind(
+                                de.caritas.cob.agencyservice.useradminservice.generated.web.model
+                                    .AgencyDeletionFailureDTO.KindEnum.CONSULTANT)
+                            .id("c1")
+                            .reason("IllegalStateException"))));
 
-    agencyAdminService.deleteAgency(AGENCY_ID);
+    var result = agencyAdminService.deleteAgency(AGENCY_ID);
 
-    verify(this.deleteAgencyValidator).validate(agency);
-    verify(this.agencyRepository).save(any());
+    var order = org.mockito.Mockito.inOrder(agencyDeletionMarker, userAdminService);
+    order.verify(agencyDeletionMarker).mark(AGENCY_ID);
+    order.verify(userAdminService).markAgencyContentsForDeletion(AGENCY_ID);
+    assertEquals(false, result.getComplete());
+    assertEquals(2L, result.getAdviceSeekers());
+    assertEquals(6L, result.getConsultantsUnassigned());
+    assertEquals(8L, result.getGroupChats());
+    assertEquals(
+        de.caritas.cob.agencyservice.api.model.AgencyDeletionFailureDTO.KindEnum.CONSULTANT,
+        result.getFailures().get(0).getKind());
+    assertEquals("c1", result.getFailures().get(0).getId());
+  }
+
+  @Test
+  void deleteAgency_Should_keepTheMarkAndAnswerServiceUnavailable_When_UserServiceIsDown() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(userAdminService.markAgencyContentsForDeletion(AGENCY_ID))
+        .thenThrow(new org.springframework.web.client.ResourceAccessException("down"));
+
+    var thrown =
+        assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> agencyAdminService.deleteAgency(AGENCY_ID));
+
+    assertEquals(503, thrown.getStatusCode().value());
+    verify(agencyDeletionMarker).mark(AGENCY_ID);
+  }
+
+  @Test
+  void deleteAgency_Should_markNothing_When_UserServiceRefusesTheCaller() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(userAdminService.getAgencyDeletionPreview(AGENCY_ID))
+        .thenThrow(
+            org.springframework.web.client.HttpClientErrorException.create(
+                org.springframework.http.HttpStatus.FORBIDDEN, "Forbidden", null, null, null));
+
+    assertThrows(
+        org.springframework.security.access.AccessDeniedException.class,
+        () -> agencyAdminService.deleteAgency(AGENCY_ID));
+
+    org.mockito.Mockito.verifyNoInteractions(agencyDeletionMarker);
+    verify(userAdminService, org.mockito.Mockito.never()).markAgencyContentsForDeletion(any());
+  }
+
+  @Test
+  void deleteAgency_Should_markNothing_When_UserServiceCannotBeAskedFirst() {
+    var agency = this.easyRandom.nextObject(Agency.class);
+    when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(userAdminService.getAgencyDeletionPreview(AGENCY_ID))
+        .thenThrow(new org.springframework.web.client.ResourceAccessException("down"));
+
+    var thrown =
+        assertThrows(
+            org.springframework.web.server.ResponseStatusException.class,
+            () -> agencyAdminService.deleteAgency(AGENCY_ID));
+
+    assertEquals(503, thrown.getStatusCode().value());
+    org.mockito.Mockito.verifyNoInteractions(agencyDeletionMarker);
+  }
+
+  @Test
+  void deleteAgency_Should_markNothing_When_theAgencyIsNotFound() {
+    when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.empty());
+
+    assertThrows(NotFoundException.class, () -> agencyAdminService.deleteAgency(AGENCY_ID));
+
+    org.mockito.Mockito.verifyNoInteractions(agencyDeletionMarker);
+    verify(userAdminService, org.mockito.Mockito.never()).markAgencyContentsForDeletion(any());
   }
 
 }

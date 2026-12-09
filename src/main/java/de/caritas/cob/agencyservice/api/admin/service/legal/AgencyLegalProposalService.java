@@ -8,6 +8,8 @@ import de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExcept
 import de.caritas.cob.agencyservice.api.exception.httpresponses.NotFoundException;
 import de.caritas.cob.agencyservice.api.repository.agency.Agency;
 import de.caritas.cob.agencyservice.api.repository.agency.AgencyRepository;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository;
 import de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalDraft;
 import de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalDraftArchive;
 import de.caritas.cob.agencyservice.api.repository.legaltext.AgencyLegalDraftArchiveRepository;
@@ -68,6 +70,7 @@ public class AgencyLegalProposalService {
   private final @NonNull AgencyRepository agencyRepository;
   private final @NonNull LegalContentSanitizer contentSanitizer;
   private final @NonNull ConsentTextService consentTextService;
+  private final @NonNull AgencyTopicRepository agencyTopicRepository;
 
   public record DistributionCommand(
       String requestKey,
@@ -209,6 +212,31 @@ public class AgencyLegalProposalService {
       String expectedProposalRevision,
       String expectedDraftRevision,
       String actorId) {
+    return adopt(
+        agencyId,
+        proposalId,
+        mode,
+        expectedProposalRevision,
+        expectedDraftRevision,
+        Set.of(),
+        actorId);
+  }
+
+  /**
+   * Adopts the offer into the agency-wide draft. {@code replaceTopicIds} names the Fachbereiche
+   * whose own published text the template is meant to replace (ORISO-Admin#1724); they are only
+   * recorded on the draft here — adoption still publishes nothing, the replacement happens with
+   * the agency-wide publish ({@link AgencyLegalDraftPublicationService}).
+   */
+  @Transactional
+  public AdoptionResult adopt(
+      Long agencyId,
+      Long proposalId,
+      AgencyLegalProposalAdoptionMode mode,
+      String expectedProposalRevision,
+      String expectedDraftRevision,
+      Set<Long> replaceTopicIds,
+      String actorId) {
     if (mode == null) {
       throw new BadRequestException("Adoption mode is required");
     }
@@ -218,6 +246,7 @@ public class AgencyLegalProposalService {
       throw conflict();
     }
     requireRevision(revision(proposal), expectedProposalRevision);
+    final var replaced = validatedReplaceTopicIds(agencyId, replaceTopicIds);
     var current = draftRepository.findLockedByAgencyIdAndKind(agencyId, proposal.getKind());
     var now = now();
     AgencyLegalDraft draft;
@@ -249,6 +278,7 @@ public class AgencyLegalProposalService {
     draft.setConsentText(proposal.getConsentText());
     draft.setSavedAt(now);
     draft.setOriginProposalId(proposal.getId());
+    draft.setReplaceTopicIds(replaced);
     try {
       final var adopted = draftRepository.saveAndFlush(draft);
       proposal.setStatus(AgencyLegalProposalStatus.ADOPTED);
@@ -258,6 +288,21 @@ public class AgencyLegalProposalService {
     } catch (DataIntegrityViolationException | OptimisticLockingFailureException e) {
       throw draftConflict();
     }
+  }
+
+  /** Only this Beratungsstelle's own Fachbereiche can be named; the stored form is sorted. */
+  private String validatedReplaceTopicIds(Long agencyId, Set<Long> requested) {
+    if (requested == null || requested.isEmpty()) {
+      return null;
+    }
+    var own =
+        agencyTopicRepository.findAllByAgencyId(agencyId).stream()
+            .map(AgencyTopic::getTopicId)
+            .collect(Collectors.toSet());
+    if (requested.stream().anyMatch(id -> id == null || !own.contains(id))) {
+      throw new BadRequestException("Unknown Fachbereich of this Beratungsstelle");
+    }
+    return new TreeSet<>(requested).stream().map(String::valueOf).collect(Collectors.joining(","));
   }
 
   @Transactional(readOnly = true)
@@ -280,6 +325,20 @@ public class AgencyLegalProposalService {
 
   public static String draftRevision(AgencyLegalDraft draft) {
     return draft.getRowId() + ":" + draft.getVersion();
+  }
+
+  /** The Fachbereiche an adopted draft replaces on publish, ascending; empty when none. */
+  public static List<Long> replaceTopicIds(AgencyLegalDraft draft) {
+    var stored = draft.getReplaceTopicIds();
+    if (stored == null || stored.isBlank()) {
+      return List.of();
+    }
+    return Arrays.stream(stored.split(","))
+        .map(String::trim)
+        .filter(value -> !value.isEmpty())
+        .map(Long::valueOf)
+        .sorted()
+        .toList();
   }
 
   public static SortedSet<Long> recipients(AgencyLegalProposalDistribution distribution) {

@@ -29,6 +29,7 @@ class AgencyAdminControllerDepartmentDetailsTest {
   @Mock private AgencyAdminSearchService agencyAdminSearchService;
   @Mock private AgencyPostcodeRangeAdminService agencyPostcodeRangeAdminService;
   @Mock private AgencyAdminService agencyAdminService;
+  @Mock private de.caritas.cob.agencyservice.api.admin.service.AgencyStatusService agencyStatusService;
   @Mock private AgencyValidator agencyValidator;
   @Mock private AgencyAdminControlsFacade agencyAdminControlsFacade;
   @Mock private DepartmentDataProtectionService departmentDataProtectionService;
@@ -37,13 +38,21 @@ class AgencyAdminControllerDepartmentDetailsTest {
   @Mock private LegalTextAdminService legalTextAdminService;
   @Mock private LegalTextVersionAdminService legalTextVersionAdminService;
   @Mock private AgencyIdAllocationService agencyIdAllocationService;
+  @Mock
+  private de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeQueryService
+      agencyCaseSharingChangeQueryService;
 
   @Mock private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftService agencyLegalDraftService;
+  @Mock
+  private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftPublicationService
+      agencyLegalDraftPublicationService;
   @Mock
   private de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalProposalFacade
       agencyLegalProposalFacade;
 
 
+  @Mock private de.caritas.cob.agencyservice.api.admin.service.legal.LegalAdminAccessGuard
+      legalAdminAccessGuard;
   @InjectMocks private AgencyAdminController controller;
 
   @Test

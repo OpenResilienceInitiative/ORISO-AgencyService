@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.RuntimeJsonMappingException;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.caritas.cob.agencyservice.api.model.Settings;
 import de.caritas.cob.agencyservice.api.model.Settings.CounsellorTopicPermissionEnum;
 import org.apache.commons.lang3.StringUtils;
@@ -99,20 +100,43 @@ public class AgencySettingsService {
     return update;
   }
 
+  /** #374: an update without {@code caseSharingMode} keeps the centre's stored choice. */
+  public Settings keepStoredCaseSharingMode(Settings update, String storedSettingsJson) {
+    if (update != null && update.getCaseSharingMode() == null) {
+      update.setCaseSharingMode(storedSettings(storedSettingsJson).getCaseSharingMode());
+    }
+    return update;
+  }
+
+  /**
+   * "Weitere Beratung im Live-Chat empfehlen" (ORISO-Frontend#2251) belongs to Träger and platform
+   * admins (both hold the tenant-admin role). An update that omits the key, or any update by
+   * another admin such as a restricted agency admin, keeps the stored value (null stays null,
+   * which means off).
+   */
+  public Settings keepStoredLiveChatFurtherCounselling(
+      Settings update, String storedSettingsJson, boolean callerMayChange) {
+    if (update != null
+        && (!callerMayChange || update.getFeatureLiveChatFurtherCounsellingEnabled() == null)) {
+      update.setFeatureLiveChatFurtherCounsellingEnabled(
+          storedSettings(storedSettingsJson).getFeatureLiveChatFurtherCounsellingEnabled());
+    }
+    return update;
+  }
+
   public String toSettingsJson(Settings settings) {
     if (settings == null) {
       return null;
     }
     try {
-      return objectMapper.writeValueAsString(stripAgencyAdminControls(settings));
+      ObjectNode stored = objectMapper.valueToTree(settings);
+      stored.remove("agencyAdminControls");
+      stored.remove("permissionPolicies");
+      stored.remove("caseSharing");
+      return objectMapper.writeValueAsString(stored);
     } catch (JsonProcessingException exception) {
       throw new RuntimeJsonMappingException(exception.getMessage());
     }
   }
 
-  private Settings stripAgencyAdminControls(Settings settings) {
-    Settings settingsWithoutControls = objectMapper.convertValue(settings, Settings.class);
-    settingsWithoutControls.setAgencyAdminControls(null);
-    return settingsWithoutControls;
-  }
 }

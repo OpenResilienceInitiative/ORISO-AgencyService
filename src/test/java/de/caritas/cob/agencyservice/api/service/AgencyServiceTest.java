@@ -43,8 +43,6 @@ import de.caritas.cob.agencyservice.api.exception.httpresponses.BadRequestExcept
 import de.caritas.cob.agencyservice.api.exception.httpresponses.InternalServerErrorException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.NotFoundException;
 import de.caritas.cob.agencyservice.api.manager.consultingtype.ConsultingTypeManager;
-import de.caritas.cob.agencyservice.api.model.AgencyAdminAllowedPermissionToggles;
-import de.caritas.cob.agencyservice.api.model.AgencyAdminControls;
 import de.caritas.cob.agencyservice.api.model.AgencyResponseDTO;
 import de.caritas.cob.agencyservice.api.model.FullAgencyResponseDTO;
 import de.caritas.cob.agencyservice.api.repository.agency.Agency;
@@ -77,6 +75,7 @@ import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.MockitoJUnitRunner;
 import org.springframework.dao.DataAccessException;
+import org.springframework.web.client.RestClientException;
 import org.springframework.test.util.ReflectionTestUtils;
 
 @RunWith(MockitoJUnitRunner.class)
@@ -119,10 +118,10 @@ public class AgencyServiceTest {
   @org.junit.Before
   public void stubLegalResolutionAsEmpty() {
     org.mockito.Mockito.lenient()
-        .when(legalTextInheritanceResolver.resolveDpp(org.mockito.ArgumentMatchers.any()))
+        .when(legalTextInheritanceResolver.resolveDppForList(any(), any(), any()))
         .thenReturn(ResolvedLegalText.none());
     org.mockito.Mockito.lenient()
-        .when(legalTextInheritanceResolver.resolveImprint(org.mockito.ArgumentMatchers.any()))
+        .when(legalTextInheritanceResolver.resolveImprintForList(any(), any(), any()))
         .thenReturn(ResolvedLegalText.none());
   }
 
@@ -270,6 +269,36 @@ public class AgencyServiceTest {
   }
 
   @Test
+  public void getListOfAgencies_Should_serveTheEffectiveTeamFlag_When_theCentreChoseACaseSharingMode()
+      throws MissingConsultingTypeException {
+    Agency formerTeamCentre = Agency.builder().id(101L).name("Team, now handover")
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).teamAgency(true).settings("handover").build();
+    Agency newTeamCentre = Agency.builder().id(102L).name("Now team")
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).teamAgency(false).settings("team").build();
+    ensureAgencyTopics(formerTeamCentre);
+    ensureAgencyTopics(newTeamCentre);
+    when(agencySettingsService.toSettings("handover")).thenReturn(
+        new de.caritas.cob.agencyservice.api.model.Settings().caseSharingMode(
+            de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER));
+    when(agencySettingsService.toSettings("team")).thenReturn(
+        new de.caritas.cob.agencyservice.api.model.Settings().caseSharingMode(
+            de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING));
+    when(agencyRepository.searchWithoutTopic(VALID_POSTCODE, VALID_POSTCODE_LENGTH,
+        CONSULTING_TYPE_SUCHT, AGE, GENDER, COUNSELLING_RELATION, TENANT_ID))
+        .thenReturn(new ArrayList<>(List.of(formerTeamCentre, newTeamCentre)));
+    when(consultingTypeManager.getConsultingTypeSettings(Mockito.anyInt()))
+        .thenReturn(CONSULTING_TYPE_SETTINGS_WITH_WHITESPOT_AGENCY);
+
+    var teamById = agencyService.getAgencies(Optional.of(VALID_POSTCODE), CONSULTING_TYPE_SUCHT,
+            Optional.empty()).stream()
+        .collect(java.util.stream.Collectors.toMap(
+            FullAgencyResponseDTO::getId, FullAgencyResponseDTO::getTeamAgency));
+
+    assertEquals(Boolean.FALSE, teamById.get(101L));
+    assertEquals(Boolean.TRUE, teamById.get(102L));
+  }
+
+  @Test
   public void getListOfAgencies_Should_MapDepartmentsWithLegalPublicationFlags()
       throws MissingConsultingTypeException {
 
@@ -279,9 +308,9 @@ public class AgencyServiceTest {
     AgencyTopic withoutLegal = AgencyTopic.builder().agency(agency).topicId(2L).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of(withLegal, withoutLegal));
 
-    when(legalTextInheritanceResolver.resolveDpp(withLegal))
+    when(legalTextInheritanceResolver.resolveDppForList(org.mockito.ArgumentMatchers.eq(withLegal), any(), any()))
         .thenReturn(resolved(LegalTextSourceLevel.DEPARTMENT));
-    when(legalTextInheritanceResolver.resolveImprint(withLegal))
+    when(legalTextInheritanceResolver.resolveImprintForList(org.mockito.ArgumentMatchers.eq(withLegal), any(), any()))
         .thenReturn(resolved(LegalTextSourceLevel.DEPARTMENT));
 
     when(agencyRepository.searchWithoutTopic(VALID_POSTCODE, VALID_POSTCODE_LENGTH,
@@ -316,7 +345,7 @@ public class AgencyServiceTest {
     AgencyTopic departmentWithoutOwnText = AgencyTopic.builder().agency(agency).topicId(1L).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of(departmentWithoutOwnText));
 
-    when(legalTextInheritanceResolver.resolveDpp(departmentWithoutOwnText))
+    when(legalTextInheritanceResolver.resolveDppForList(org.mockito.ArgumentMatchers.eq(departmentWithoutOwnText), any(), any()))
         .thenReturn(resolved(LegalTextSourceLevel.AGENCY));
 
     when(agencyRepository.searchWithoutTopic(VALID_POSTCODE, VALID_POSTCODE_LENGTH,
@@ -428,19 +457,102 @@ public class AgencyServiceTest {
   }
 
   @Test
+  public void getAgencies_shouldOmitTenantlessLegacyRowsInMultiTenancy() {
+    ReflectionTestUtils.setField(agencyService, "multitenancy", true);
+    var legacy = Agency.builder().id(91L).name("Legacy without tenant")
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    var assigned = Agency.builder().id(92L).name("Assigned centre").tenantId(14L)
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    ensureAgencyTopics(assigned);
+    when(agencyRepository.findByIdIn(List.of(91L, 92L))).thenReturn(List.of(legacy, assigned));
+    when(tenantService.getRestrictedTenantDataByTenantId(14L))
+        .thenReturn(new RestrictedTenantDTO().id(14L));
+
+    assertEquals(List.of(92L), agencyService.getAgencies(List.of(91L, 92L)).stream()
+        .map(AgencyResponseDTO::getId).toList());
+    verify(tenantService, org.mockito.Mockito.never()).getRestrictedTenantDataForPermissionPolicies(null);
+  }
+
+  @Test
+  public void getAgencies_shouldKeepHealthyCentresWhenOnePolicyReadFails() {
+    var unavailable = Agency.builder().id(91L).name("Unavailable policy").tenantId(13L)
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    var available = Agency.builder().id(92L).name("Available policy").tenantId(14L)
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    ensureAgencyTopics(available);
+    when(agencyRepository.findByIdIn(List.of(91L, 92L))).thenReturn(List.of(unavailable, available));
+    when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(
+        new RestrictedTenantDTO().id(14L), new RestrictedTenantDTO().id(99L),
+        new RestrictedTenantDTO().id(13L), new RestrictedTenantDTO().id(13L)));
+    when(tenantService.getRestrictedTenantDataByTenantId(13L))
+        .thenThrow(new RestClientException("unavailable"));
+
+    assertEquals(List.of(92L), agencyService.getAgencies(List.of(91L, 92L)).stream()
+        .map(AgencyResponseDTO::getId).toList());
+    verify(tenantService).getRestrictedTenantDataByTenantId(13L);
+    verify(tenantService, Mockito.never()).getRestrictedTenantDataByTenantId(14L);
+  }
+
+  @Test
+  public void getAgenciesByConsultingTypeReadsFreshBatchesAndKeepsSingleLookupFallback() {
+    var first = Agency.builder().id(91L).tenantId(13L).name("Synthetic first")
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    var second = Agency.builder().id(92L).tenantId(14L).name("Synthetic second")
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    ensureAgencyTopics(first);
+    ensureAgencyTopics(second);
+    when(agencyRepository.findByConsultingTypeId(CONSULTING_TYPE_SUCHT))
+        .thenReturn(List.of(first, second));
+    when(tenantService.getRestrictedTenantDataByTenantIds(any()))
+        .thenReturn(List.of(new RestrictedTenantDTO().id(13L).active(false)))
+        .thenThrow(new RestClientException("batch unavailable"));
+    when(tenantService.getRestrictedTenantDataByTenantId(13L))
+        .thenReturn(new RestrictedTenantDTO().id(13L).active(true));
+    when(tenantService.getRestrictedTenantDataByTenantId(14L))
+        .thenReturn(new RestrictedTenantDTO().id(14L).active(true));
+
+    assertThat(agencyService.getAgencies(CONSULTING_TYPE_SUCHT))
+        .extracting(AgencyResponseDTO::getOffline).containsExactly(true, false);
+    assertThat(agencyService.getAgencies(CONSULTING_TYPE_SUCHT))
+        .extracting(AgencyResponseDTO::getOffline).containsExactly(false, false);
+    verify(tenantService, times(2)).getRestrictedTenantDataByTenantIds(any());
+    verify(tenantService).getRestrictedTenantDataByTenantId(13L);
+    verify(tenantService, times(2)).getRestrictedTenantDataByTenantId(14L);
+  }
+
+  @Test
+  public void getAgencies_Should_ReadEachTenantsPolicyOncePerRequestAndRefreshOnTheNextRequest() {
+    var first = Agency.builder().id(91L).name("Synthetic first").tenantId(14L)
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    var second = Agency.builder().id(92L).name("Synthetic second").tenantId(14L)
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    ReflectionTestUtils.setField(first, "agencyTopics", List.of());
+    ReflectionTestUtils.setField(second, "agencyTopics", List.of());
+    when(agencyRepository.findByIdIn(List.of(91L, 92L))).thenReturn(List.of(first, second));
+    when(agencySettingsService.toSettings(any())).thenAnswer(invocation ->
+        new de.caritas.cob.agencyservice.api.model.Settings().featureVideoCallsOneOnOneChatsEnabled(true));
+    var off = new de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy()
+        .value(false).mode(de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode.ENFORCED);
+    var on = new de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy()
+        .value(true).mode(de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode.ENFORCED);
+    when(tenantService.getRestrictedTenantDataByTenantId(14L))
+        .thenReturn(new RestrictedTenantDTO(java.util.Map.of("featureVideoCallsOneOnOneChatsEnabled", off), null, null).id(14L))
+        .thenReturn(new RestrictedTenantDTO(java.util.Map.of("featureVideoCallsOneOnOneChatsEnabled", on), null, null).id(14L));
+
+    var before = agencyService.getAgencies(List.of(91L, 92L));
+    before.forEach(agency -> assertEquals(false, agency.getSettings().getFeatureVideoCallsOneOnOneChatsEnabled()));
+    var after = agencyService.getAgencies(List.of(91L, 92L));
+    after.forEach(agency -> assertEquals(true, agency.getSettings().getFeatureVideoCallsOneOnOneChatsEnabled()));
+    verify(tenantService, org.mockito.Mockito.times(2)).getRestrictedTenantDataByTenantId(14L);
+  }
+
+  @Test
   public void getAgencies_With_Ids_Should_ForceFeatureOff_When_PlatformDisallowsIt() {
-    when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(AGENCY_LIST);
-    when(agencySettingsService.toSettings(any()))
-        .thenReturn(new de.caritas.cob.agencyservice.api.model.Settings().featureCallsEnabled(true));
-    when(agencyAdminControlsService.getControls())
-        .thenReturn(
-            new AgencyAdminControls()
-                .allowedPermissionToggles(
-                    new AgencyAdminAllowedPermissionToggles().calls(false)));
-
-    AgencyResponseDTO result = agencyService.getAgencies(AGENCY_IDS_LIST).get(0);
-
+    servePermissionAgency(new de.caritas.cob.agencyservice.api.model.Settings().featureCallsEnabled(true),
+        new RestrictedTenantDTO(java.util.Map.of("featureCallsEnabled", enforced(false)), null, null));
+    var result = agencyService.getAgencies(AGENCY_IDS_LIST).get(0);
     assertEquals(false, result.getSettings().getFeatureCallsEnabled());
+
   }
 
   @Test
@@ -469,48 +581,27 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgencies_With_Ids_Should_ForceOnlyOneFormatOff_When_PlatformDisallowsIt() {
-    when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(AGENCY_LIST);
-    when(agencySettingsService.toSettings(any()))
-        .thenReturn(new de.caritas.cob.agencyservice.api.model.Settings()
-            .featureGroupChatV2Enabled(true)
-            .featureInternalGroupChatEnabled(true)
-            .featureSelfHelpGroupsEnabled(true));
-    when(agencyAdminControlsService.getControls())
-        .thenReturn(
-            new AgencyAdminControls()
-                .allowedPermissionToggles(
-                    new AgencyAdminAllowedPermissionToggles()
-                        .groupChat(true)
-                        .internalGroupChat(true)
-                        .selfHelpGroups(false)));
-
+    servePermissionAgency(new de.caritas.cob.agencyservice.api.model.Settings()
+        .featureGroupChatV2Enabled(true).featureInternalGroupChatEnabled(true).featureSelfHelpGroupsEnabled(true),
+        new RestrictedTenantDTO(java.util.Map.of("featureSelfHelpGroupsEnabled", enforced(false)), null, null));
     var settings = agencyService.getAgencies(AGENCY_IDS_LIST).get(0).getSettings();
-
     assertEquals(false, settings.getFeatureSelfHelpGroupsEnabled());
     assertEquals(true, settings.getFeatureInternalGroupChatEnabled());
     assertEquals(true, settings.getFeatureGroupChatV2Enabled());
+
   }
 
   @Test
   public void getAgencies_With_Ids_Should_ForceBothFormatsOff_When_PlatformDisallowsLegacyGroupChatOnly() {
-    // Controls stored before the format toggles existed: a missing format toggle follows groupChat.
-    when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(AGENCY_LIST);
-    when(agencySettingsService.toSettings(any()))
-        .thenReturn(new de.caritas.cob.agencyservice.api.model.Settings()
-            .featureGroupChatV2Enabled(true)
-            .featureInternalGroupChatEnabled(true)
-            .featureSelfHelpGroupsEnabled(true));
-    when(agencyAdminControlsService.getControls())
-        .thenReturn(
-            new AgencyAdminControls()
-                .allowedPermissionToggles(
-                    new AgencyAdminAllowedPermissionToggles().groupChat(false)));
-
+    servePermissionAgency(new de.caritas.cob.agencyservice.api.model.Settings()
+        .featureGroupChatV2Enabled(true).featureInternalGroupChatEnabled(true).featureSelfHelpGroupsEnabled(true),
+        new RestrictedTenantDTO().settings(new de.caritas.cob.agencyservice.tenantservice.generated.web.model.Settings()
+            .featureGroupChatV2Enabled(false)));
     var settings = agencyService.getAgencies(AGENCY_IDS_LIST).get(0).getSettings();
-
     assertEquals(false, settings.getFeatureGroupChatV2Enabled());
     assertEquals(false, settings.getFeatureInternalGroupChatEnabled());
     assertEquals(false, settings.getFeatureSelfHelpGroupsEnabled());
+
   }
 
   @Test
@@ -563,78 +654,88 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgencies_With_Ids_Should_ForceBothFormatsOff_When_PlatformDisallowsGroupChatMaster() {
-    when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(AGENCY_LIST);
-    when(agencySettingsService.toSettings(any()))
-        .thenReturn(new de.caritas.cob.agencyservice.api.model.Settings()
-            .featureInternalGroupChatEnabled(true)
-            .featureSelfHelpGroupsEnabled(true));
-    when(agencyAdminControlsService.getControls())
-        .thenReturn(
-            new AgencyAdminControls()
-                .allowedPermissionToggles(
-                    new AgencyAdminAllowedPermissionToggles()
-                        .groupChat(false)
-                        .internalGroupChat(true)
-                        .selfHelpGroups(true)));
-
+    servePermissionAgency(new de.caritas.cob.agencyservice.api.model.Settings()
+        .featureInternalGroupChatEnabled(true).featureSelfHelpGroupsEnabled(true),
+        new RestrictedTenantDTO().settings(new de.caritas.cob.agencyservice.tenantservice.generated.web.model.Settings()
+            .featureGroupChatV2Enabled(false).featureInternalGroupChatEnabled(true).featureSelfHelpGroupsEnabled(true)));
     var settings = agencyService.getAgencies(AGENCY_IDS_LIST).get(0).getSettings();
-
     assertEquals(false, settings.getFeatureInternalGroupChatEnabled());
     assertEquals(false, settings.getFeatureSelfHelpGroupsEnabled());
+
   }
 
   @Test
   public void getAgencies_With_Ids_Should_EnforceOneFormatOn_When_PlatformEnforcesOnlyThatFormat() {
-    when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(AGENCY_LIST);
-    when(agencySettingsService.toSettings(any()))
-        .thenReturn(new de.caritas.cob.agencyservice.api.model.Settings()
-            .featureInternalGroupChatEnabled(false)
-            .featureSelfHelpGroupsEnabled(false));
-    when(agencyAdminControlsService.getControls())
-        .thenReturn(
-            new AgencyAdminControls()
-                .enforcedPermissionToggles(
-                    // Stored enforced controls default groupChat to false; that must not block
-                    // an explicitly enforced format.
-                    new AgencyAdminAllowedPermissionToggles()
-                        .groupChat(false)
-                        .internalGroupChat(true)));
-
+    servePermissionAgency(new de.caritas.cob.agencyservice.api.model.Settings()
+        .featureInternalGroupChatEnabled(false).featureSelfHelpGroupsEnabled(false),
+        new RestrictedTenantDTO(java.util.Map.of("featureInternalGroupChatEnabled", enforced(true)), null, null));
     var settings = agencyService.getAgencies(AGENCY_IDS_LIST).get(0).getSettings();
-
     assertEquals(true, settings.getFeatureInternalGroupChatEnabled());
     assertEquals(false, settings.getFeatureSelfHelpGroupsEnabled());
+
   }
 
   @Test
-  public void getAgencies_With_Ids_Should_ServeAgencyValues_When_TenantLookupFails() {
+  public void getAgencies_With_Ids_Should_NotExposeUnverifiedPermissions_When_TenantLookupFails() {
     Agency agency = Agency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of());
     when(agencyRepository.findByIdIn(List.of(9L))).thenReturn(List.of(agency));
-    when(agencySettingsService.toSettings(any()))
-        .thenReturn(new de.caritas.cob.agencyservice.api.model.Settings()
-            .featureGroupChatV2Enabled(true)
-            .featureSelfHelpGroupsEnabled(false));
     when(tenantService.getRestrictedTenantDataByTenantId(14L))
         .thenThrow(new org.springframework.web.client.RestClientException("TenantService down"));
 
-    var settings = agencyService.getAgencies(List.of(9L)).get(0).getSettings();
+    org.junit.Assert.assertThrows(
+        de.caritas.cob.agencyservice.api.exception.httpresponses.ServiceUnavailableException.class,
+        () -> agencyService.getAgencies(List.of(9L)));
+  }
 
-    assertEquals(true, settings.getFeatureGroupChatV2Enabled());
-    assertEquals(true, settings.getFeatureInternalGroupChatEnabled());
-    assertEquals(false, settings.getFeatureSelfHelpGroupsEnabled());
+  @Test
+  public void policyLookupFailureShouldLogOnlySafeClassAndStatusThroughTheHttpHandler() {
+    var agency = Agency.builder().id(9L).name("Test agency").consultingTypeId(1).tenantId(14L).build();
+    when(agencyRepository.findByIdIn(List.of(9L))).thenReturn(List.of(agency));
+    when(tenantService.getRestrictedTenantDataByTenantId(14L)).thenThrow(
+        org.springframework.web.client.HttpServerErrorException.create(
+            org.springframework.http.HttpStatus.BAD_GATEWAY,
+            "upstream-token-secret", new org.springframework.http.HttpHeaders(),
+            "private-upstream-body".getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            java.nio.charset.StandardCharsets.UTF_8));
+    var events = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+    var serviceLogger = (ch.qos.logback.classic.Logger)
+        org.slf4j.LoggerFactory.getLogger(AgencyService.class);
+    var handlerLogger = (ch.qos.logback.classic.Logger)
+        org.slf4j.LoggerFactory.getLogger(LogService.class);
+    events.start();
+    serviceLogger.addAppender(events);
+    handlerLogger.addAppender(events);
+    try {
+      var failure = org.junit.Assert.assertThrows(
+          de.caritas.cob.agencyservice.api.exception.httpresponses.ServiceUnavailableException.class,
+          () -> agencyService.getAgencies(List.of(9L)));
+      assertThat(failure.getCause()).isNull();
+      var response = new de.caritas.cob.agencyservice.api.ApiResponseEntityExceptionHandler()
+          .handleInternal(failure, Mockito.mock(org.springframework.web.context.request.WebRequest.class));
+      assertThat(response.getStatusCode().value()).isEqualTo(503);
+      assertThat(response.getBody()).isNull();
+      assertThat(response.getHeaders().toString()).doesNotContain("upstream", "secret");
+      assertThat(events.list).anySatisfy(event -> {
+        assertThat(event.getFormattedMessage()).contains("BadGateway", "502");
+        assertThat(event.getThrowableProxy()).isNull();
+      });
+      assertThat(events.list).allSatisfy(event -> {
+        assertThat(event.getFormattedMessage()).doesNotContain(
+            "upstream-token-secret", "private-upstream-body");
+        assertThat(event.getThrowableProxy()).isNull();
+      });
+    } finally {
+      serviceLogger.detachAppender(events);
+      handlerLogger.detachAppender(events);
+      events.stop();
+    }
   }
 
   @Test
   public void getAgencies_With_Ids_Should_NotLeakAgencyAdminControls_OnThePublicResponse() {
     when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(AGENCY_LIST);
-    when(agencyAdminControlsService.getControls())
-        .thenReturn(
-            new AgencyAdminControls()
-                .allowedPermissionToggles(
-                    new AgencyAdminAllowedPermissionToggles().calls(false)));
-
     AgencyResponseDTO result = agencyService.getAgencies(AGENCY_IDS_LIST).get(0);
 
     // The public response must never carry the raw controls object — only the effective
@@ -748,28 +849,6 @@ public class AgencyServiceTest {
   }
 
   @Test
-  public void getAgenciesTopics_Should_ReturnListOfTopicIds_When_topicsExist() {
-
-    when(agencyRepository.findAllAgenciesTopics(TenantContext.getCurrentTenant()))
-        .thenReturn(TOPIC_ID_LIST);
-
-    Integer result = agencyService.getAgenciesTopics().get(0);
-
-    assertEquals(TOPIC_ID_LIST.get(0), result);
-  }
-
-  @Test
-  public void getAgenciesTopics_Should_ReturnEmptyListOfTopicIds_When_topicsDontExist() {
-
-    when(agencyRepository.findAllAgenciesTopics(TenantContext.getCurrentTenant()))
-        .thenReturn(new ArrayList<>());
-
-    List<Integer> result = agencyService.getAgenciesTopics();
-
-    assertThat(result).isEmpty();
-  }
-
-  @Test
   public void getAgencies_WithOnlyPostCodeAndTopicId_Should_ReturnEmptyList_When_NoAgencyFound() {
 
     assertThat(agencyService.getAgencies("99999", 1),
@@ -787,4 +866,19 @@ public class AgencyServiceTest {
 
     assertThat(result).isNotEmpty();
   }
+
+  private void servePermissionAgency(de.caritas.cob.agencyservice.api.model.Settings own, RestrictedTenantDTO parent) {
+    var agency = Agency.builder().id(9L).name("Synthetic permission centre").tenantId(14L)
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
+    ReflectionTestUtils.setField(agency, "agencyTopics", List.of());
+    when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(List.of(agency));
+    when(agencySettingsService.toSettings(any())).thenReturn(own);
+    when(tenantService.getRestrictedTenantDataByTenantId(14L)).thenReturn(parent.id(14L));
+  }
+
+  private de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy enforced(boolean value) {
+    return new de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy().value(value)
+        .mode(de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode.ENFORCED);
+  }
+
 }

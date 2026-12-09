@@ -112,6 +112,31 @@ public class AgencyTopic {
   private PublicationStatus publicationStatusImprint = PublicationStatus.DRAFT;
 
   /**
+   * ORISO-Admin#1724: an unpublished draft of this department's DPP, kept apart from {@link
+   * #contentDpp} so saving it never changes what the public is served, the published wording or
+   * its version history. Same JSON language→HTML shape; {@code null} = no pending draft. Publishing
+   * promotes it into {@link #contentDpp} and clears it.
+   */
+  @Column(name = "content_dpp_draft")
+  private String contentDppDraft;
+
+  /** The consent sentence drafted together with {@link #contentDppDraft} (ADR-021 decision 4). */
+  @Column(name = "consent_text_draft")
+  private String consentTextDraft;
+
+  /** When {@link #contentDppDraft} was last saved; {@code null} together with it. */
+  @Column(name = "dpp_draft_saved_at")
+  private LocalDateTime dppDraftSavedAt;
+
+  /** ORISO-Admin#1724: unpublished imprint draft, same semantics as {@link #contentDppDraft}. */
+  @Column(name = "content_imprint_draft")
+  private String contentImprintDraft;
+
+  /** When {@link #contentImprintDraft} was last saved; {@code null} together with it. */
+  @Column(name = "imprint_draft_saved_at")
+  private LocalDateTime imprintDraftSavedAt;
+
+  /**
    * ADR-014: reference to the shared data privacy policy object. When set it wins over the inline
    * {@link #contentDpp}; several departments may point at the same text. {@code null} = fall back
    * to the inline column (pre-backfill rows) or, if that is empty too, to the tenant-level text.

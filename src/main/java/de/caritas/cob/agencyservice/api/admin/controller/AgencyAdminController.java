@@ -7,14 +7,19 @@ import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminFullResp
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminSearchService;
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySearchFilter;
 import de.caritas.cob.agencyservice.api.admin.service.agencypostcoderange.AgencyPostcodeRangeAdminService;
+import de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeQueryService;
+import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeListDTO;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdAllocationService;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdStepDirection;
 import de.caritas.cob.agencyservice.api.admin.service.department.DepartmentDetailsService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.DepartmentDataProtectionService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.DepartmentImprintService;
+import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftPublicationService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalDraftView;
 import de.caritas.cob.agencyservice.api.admin.service.legal.AgencyLegalProposalFacade;
+import de.caritas.cob.agencyservice.api.admin.service.legal.LegalAdminAccessGuard;
+import de.caritas.cob.agencyservice.api.model.AgencyDeletionResultDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyLegalDraftArchiveDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyLegalProposalAdoptRequestDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyLegalProposalAdoptionDTO;
@@ -39,6 +44,8 @@ import de.caritas.cob.agencyservice.api.model.LegalTextAdminDTO;
 import de.caritas.cob.agencyservice.api.model.LegalTextAssignmentDTO;
 import de.caritas.cob.agencyservice.api.model.LegalTextVersionDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyLegalDraftDTO;
+import de.caritas.cob.agencyservice.api.model.AgencyLegalDraftPublicationDTO;
+import de.caritas.cob.agencyservice.api.model.PublishAgencyLegalDraftDTO;
 import de.caritas.cob.agencyservice.api.model.SaveAgencyLegalDraftDTO;
 import de.caritas.cob.agencyservice.api.model.UpdateLegalTextDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyAdminFullResponseDTO;
@@ -58,14 +65,21 @@ import de.caritas.cob.agencyservice.api.model.RootDTO;
 import de.caritas.cob.agencyservice.api.model.Sort;
 import de.caritas.cob.agencyservice.api.model.UpdateAgencyDTO;
 import de.caritas.cob.agencyservice.generated.api.admin.controller.AgencyadminApi;
+import io.opentelemetry.api.trace.Span;
 import io.swagger.annotations.Api;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Map;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.slf4j.MDC;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import de.caritas.cob.agencyservice.api.admin.service.AgencyStatusService;
+import de.caritas.cob.agencyservice.api.model.AgencyStatusResponseDTO;
+import de.caritas.cob.agencyservice.api.model.AgencyStatusUpdateDTO;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.validation.annotation.Validated;
@@ -79,7 +93,11 @@ import org.springframework.web.bind.annotation.RestController;
 @Validated
 @Api(tags = "admin-agency-controller")
 @RequiredArgsConstructor
+@Slf4j
 public class AgencyAdminController implements AgencyadminApi {
+  @org.springframework.beans.factory.annotation.Autowired
+  private de.caritas.cob.agencyservice.config.security.TaskServiceIdentity taskIdentity;
+
 
   /** Fixed wire shape for the ADR-021 version timestamps; see {@code formatVersionTimestamp}. */
   private static final DateTimeFormatter LEGAL_TEXT_VERSION_TIMESTAMP =
@@ -89,6 +107,7 @@ public class AgencyAdminController implements AgencyadminApi {
   private final @NonNull AgencyPostcodeRangeAdminService agencyPostcodeRangeAdminService;
   private final @NonNull AgencyAdminService agencyAdminService;
   private final @NonNull AgencyValidator agencyValidator;
+  private final @NonNull AgencyStatusService agencyStatusService;
   private final @NonNull AgencyAdminControlsFacade agencyAdminControlsFacade;
   private final @NonNull DepartmentDataProtectionService departmentDataProtectionService;
   private final @NonNull DepartmentDetailsService departmentDetailsService;
@@ -96,8 +115,11 @@ public class AgencyAdminController implements AgencyadminApi {
   private final @NonNull LegalTextAdminService legalTextAdminService;
   private final @NonNull LegalTextVersionAdminService legalTextVersionAdminService;
   private final @NonNull AgencyLegalDraftService agencyLegalDraftService;
+  private final @NonNull AgencyLegalDraftPublicationService agencyLegalDraftPublicationService;
   private final @NonNull AgencyLegalProposalFacade agencyLegalProposalFacade;
+  private final @NonNull LegalAdminAccessGuard legalAdminAccessGuard;
   private final @NonNull AgencyIdAllocationService agencyIdAllocationService;
+  private final @NonNull AgencyCaseSharingChangeQueryService agencyCaseSharingChangeQueryService;
 
   /**
    * Creates the root hal based navigation entity.
@@ -118,6 +140,7 @@ public class AgencyAdminController implements AgencyadminApi {
    */
   @Override
   public ResponseEntity<AgencyAdminFullResponseDTO> getAgency(@PathVariable Long agencyId) {
+    legalAdminAccessGuard.assertRestrictedAdminOwnsAgency(agencyId);
     return ResponseEntity.ok(this.agencyAdminService.findAgency(agencyId));
   }
 
@@ -141,7 +164,42 @@ public class AgencyAdminController implements AgencyadminApi {
             q, page, perPage, sort,
             new AgencySearchFilter(Boolean.TRUE.equals(excludeDeleted), tenantId));
 
+    logCompletedSearch();
     return new ResponseEntity<>(agencyAdminSearchResultDTO, HttpStatus.OK);
+  }
+
+  /**
+   * Log of changes of the centres' effective case sharing model (ORISO-Frontend#2494), newest first.
+   * Authority and scope mirror {@link #searchAgencies}: {@code AUTHORIZATION_SEARCH_AGENCIES} in
+   * the security config, and the search's tenant and restricted-admin predicate in the query.
+   *
+   * @param agencyId only changes of this agency (optional)
+   * @param page 0-based page
+   * @param perPage entries per page, at most 100
+   * @return one page of changes
+   */
+  @Override
+  public ResponseEntity<AgencyCaseSharingChangeListDTO> getAgencyCaseSharingChanges(
+      Long agencyId, Integer page, Integer perPage) {
+    return ResponseEntity.ok(
+        agencyCaseSharingChangeQueryService.findChanges(agencyId, page, perPage));
+  }
+
+  private static void logCompletedSearch() {
+    var span = Span.current().getSpanContext();
+    if (!span.isValid() || !span.isSampled()) {
+      return;
+    }
+
+    var requestContext = MDC.getCopyOfContextMap();
+    try {
+      // The request MDC can include a caller-supplied correlation header.
+      MDC.setContextMap(
+          Map.of("traceId", span.getTraceId(), "spanId", span.getSpanId()));
+      log.info("Agency admin search completed");
+    } finally {
+      MDC.setContextMap(requestContext);
+    }
   }
 
   /**
@@ -161,7 +219,8 @@ public class AgencyAdminController implements AgencyadminApi {
   @PreAuthorize(
       "hasAuthority('AUTHORIZATION_AGENCY_ADMIN')"
           + " or (hasAuthority('AUTHORIZATION_TECHNICAL_USER')"
-          + " and #agencyDTO.reservedAgencyId != null)")
+          + " and #agencyDTO.reservedAgencyId != null)"
+          + " or (@taskServiceIdentity.allows(authentication, 'CONFIG_WIZARD') and #agencyDTO.reservedAgencyId != null and #agencyDTO.reservationToken != null)")
   public ResponseEntity<AgencyAdminFullResponseDTO> createAgency(AgencyDTO agencyDTO) {
 
 
@@ -179,7 +238,7 @@ public class AgencyAdminController implements AgencyadminApi {
    * @return the authoritative {@link AgencyIdAvailabilityResponseDTO}
    */
   @Override
-  @PreAuthorize("hasAuthority('AUTHORIZATION_AGENCY_ADMIN')")
+  @PreAuthorize("hasAuthority('AUTHORIZATION_AGENCY_ADMIN') or @taskServiceIdentity.allows(authentication, 'INVITE_RESERVATIONS')")
   public ResponseEntity<AgencyIdAvailabilityResponseDTO> getAgencyIdAvailability(
       @PathVariable Long agencyId) {
     var status = agencyIdAllocationService.checkAvailability(agencyId);
@@ -224,13 +283,13 @@ public class AgencyAdminController implements AgencyadminApi {
    * @return the reserved agency ID
    */
   @Override
-  @PreAuthorize("hasAuthority('AUTHORIZATION_AGENCY_ADMIN')")
+  @PreAuthorize("hasAuthority('AUTHORIZATION_AGENCY_ADMIN') or @taskServiceIdentity.allows(authentication, 'INVITE_RESERVATIONS')")
   public ResponseEntity<AgencyIdResponseDTO> reserveAgencyId(
       AgencyIdReservationRequestDTO agencyIdReservationRequestDTO) {
     var reservedId = agencyIdAllocationService.reserve(
         agencyIdReservationRequestDTO.getAgencyId(),
         agencyIdReservationRequestDTO.getTenantId());
-    return new ResponseEntity<>(new AgencyIdResponseDTO().agencyId(reservedId),
+    return new ResponseEntity<>(new AgencyIdResponseDTO().agencyId(reservedId).token(agencyIdAllocationService.newlyReservedProof(reservedId)),
         HttpStatus.CREATED);
   }
 
@@ -245,9 +304,11 @@ public class AgencyAdminController implements AgencyadminApi {
    */
   @Override
   @PreAuthorize(
-      "hasAuthority('AUTHORIZATION_AGENCY_ADMIN') or hasAuthority('AUTHORIZATION_TECHNICAL_USER')")
-  public ResponseEntity<Void> releaseAgencyIdReservation(@PathVariable Long agencyId) {
-    if (authenticatedUserHasAuthority(AuthorityValue.AGENCY_ADMIN)) {
+      "hasAuthority('AUTHORIZATION_AGENCY_ADMIN') or hasAuthority('AUTHORIZATION_TECHNICAL_USER') or @taskServiceIdentity.allows(authentication, 'INVITE_RESERVATIONS')")
+  public ResponseEntity<Void> releaseAgencyIdReservation(@PathVariable Long agencyId, String reservationToken) {
+    if (taskIdentity.current("INVITE_RESERVATIONS")) {
+      agencyIdAllocationService.releaseUnconsumedWithProof(agencyId, reservationToken);
+    } else if (authenticatedUserHasAuthority(AuthorityValue.AGENCY_ADMIN)) {
       agencyIdAllocationService.release(agencyId);
     } else {
       agencyIdAllocationService.releaseUnconsumed(agencyId);
@@ -260,6 +321,17 @@ public class AgencyAdminController implements AgencyadminApi {
     return authentication != null
         && authentication.getAuthorities().stream()
             .anyMatch(granted -> authority.equals(granted.getAuthority()));
+  }
+
+  @Override
+  public ResponseEntity<AgencyStatusResponseDTO> getAgencyStatus(@PathVariable Long agencyId) {
+    return ResponseEntity.ok(agencyStatusService.getStatus(agencyId));
+  }
+
+  @Override
+  public ResponseEntity<AgencyStatusResponseDTO> changeAgencyStatus(
+      @PathVariable Long agencyId, AgencyStatusUpdateDTO request) {
+    return ResponseEntity.ok(agencyStatusService.changeStatus(agencyId, request.getActive()));
   }
 
   /**
@@ -287,9 +359,9 @@ public class AgencyAdminController implements AgencyadminApi {
    * @return a {@link ResponseEntity} with the status code.
    */
   @Override
-  public ResponseEntity<Void> deleteAgency(@PathVariable Long agencyId) {
-    this.agencyAdminService.deleteAgency(agencyId);
-    return new ResponseEntity<>(HttpStatus.OK);
+  @PreAuthorize("hasAuthority('AUTHORIZATION_AGENCY_ADMIN')")
+  public ResponseEntity<AgencyDeletionResultDTO> deleteAgency(@PathVariable Long agencyId) {
+    return ResponseEntity.ok(this.agencyAdminService.deleteAgency(agencyId));
   }
 
   /**
@@ -301,6 +373,7 @@ public class AgencyAdminController implements AgencyadminApi {
   @Override
   public ResponseEntity<AgencyPostcodeRangeResponseDTO> getAgencyPostcodeRanges(
       @PathVariable Long agencyId) {
+    legalAdminAccessGuard.assertRestrictedAdminOwnsAgency(agencyId);
     var postcodeRangesForAgency = this.agencyPostcodeRangeAdminService
         .findPostcodeRangesForAgency(agencyId);
     return ResponseEntity.ok(postcodeRangesForAgency);
@@ -316,7 +389,7 @@ public class AgencyAdminController implements AgencyadminApi {
   @Override
   public ResponseEntity<AgencyPostcodeRangeResponseDTO> createAgencyPostcodeRange(
       @PathVariable Long agencyId, PostcodeRangeDTO postcodeRangeDTO) {
-
+    legalAdminAccessGuard.assertRestrictedAdminOwnsAgency(agencyId);
     return new ResponseEntity<>(
         agencyPostcodeRangeAdminService.createPostcodeRanges(agencyId, postcodeRangeDTO),
         HttpStatus.CREATED);
@@ -332,6 +405,7 @@ public class AgencyAdminController implements AgencyadminApi {
   @Override
   public ResponseEntity<AgencyPostcodeRangeResponseDTO> updateAgencyPostcodeRange(
       @PathVariable Long agencyId, PostcodeRangeDTO postcodeRangeDTO) {
+    legalAdminAccessGuard.assertRestrictedAdminOwnsAgency(agencyId);
     var rangeResponseDTO = agencyPostcodeRangeAdminService
         .updatePostcodeRange(agencyId, postcodeRangeDTO);
 
@@ -346,6 +420,7 @@ public class AgencyAdminController implements AgencyadminApi {
    */
   @Override
   public ResponseEntity<Void> deleteAgencyPostcodeRange(Long agencyId) {
+    legalAdminAccessGuard.assertRestrictedAdminOwnsAgency(agencyId);
     this.agencyPostcodeRangeAdminService.deleteAgencyPostcodeRange(agencyId);
     return new ResponseEntity<>(HttpStatus.OK);
   }
@@ -403,8 +478,20 @@ public class AgencyAdminController implements AgencyadminApi {
             .consentText(view.consentText())
             .publicationStatus(
                 DepartmentDataProtectionContentDTO.PublicationStatusEnum.fromValue(
-                    view.publicationStatus().name()));
+                    view.publicationStatus().name()))
+            .hasDraft(view.hasDraft())
+            .draftSavedAt(formatVersionTimestamp(view.draftSavedAt()));
     return ResponseEntity.ok(response);
+  }
+
+  /**
+   * Discards a department's pending data privacy policy draft (ORISO-Admin#1724). The published
+   * text and its history are untouched; same agency/tenant scoping as the publish endpoint.
+   */
+  @Override
+  public ResponseEntity<Void> discardDepartmentDataProtectionDraft(Long agencyId, Long topicId) {
+    departmentDataProtectionService.discardDepartmentDataPrivacyDraft(agencyId, topicId);
+    return ResponseEntity.noContent().build();
   }
 
   @Override
@@ -442,8 +529,20 @@ public class AgencyAdminController implements AgencyadminApi {
             .content(view.content())
             .publicationStatus(
                 DepartmentImprintContentDTO.PublicationStatusEnum.fromValue(
-                    view.publicationStatus().name()));
+                    view.publicationStatus().name()))
+            .hasDraft(view.hasDraft())
+            .draftSavedAt(formatVersionTimestamp(view.draftSavedAt()));
     return ResponseEntity.ok(response);
+  }
+
+  /**
+   * Discards a department's pending imprint draft (ORISO-Admin#1724). The published imprint and its
+   * history are untouched; same agency/tenant scoping as the publish endpoint.
+   */
+  @Override
+  public ResponseEntity<Void> discardDepartmentImprintDraft(Long agencyId, Long topicId) {
+    departmentImprintService.discardDepartmentImprintDraft(agencyId, topicId);
+    return ResponseEntity.noContent().build();
   }
 
   /**
@@ -645,6 +744,18 @@ public class AgencyAdminController implements AgencyadminApi {
     return ResponseEntity.noContent().build();
   }
 
+  /** ORISO-Admin#1724: one transaction from saved agency-wide draft to the text in force. */
+  @Override
+  public ResponseEntity<AgencyLegalDraftPublicationDTO> publishAgencyLegalDraft(
+      Long agencyId, String kind, PublishAgencyLegalDraftDTO request) {
+    var result =
+        agencyLegalDraftPublicationService.publish(
+            agencyId, parseLegalTextKind(kind), request == null ? null : request.getRevision());
+    return ResponseEntity.ok(
+        new AgencyLegalDraftPublicationDTO()
+            .releasedTopicIds(new java.util.ArrayList<>(result.releasedTopicIds())));
+  }
+
   @Override
   @PreAuthorize("hasAuthority('AUTHORIZATION_TENANT_ADMIN')")
   public ResponseEntity<AgencyLegalProposalDistributionDTO> distributeAgencyLegalProposal(
@@ -704,7 +815,8 @@ public class AgencyAdminController implements AgencyadminApi {
         .consentText(view.consentText())
         .revision(view.revision())
         .savedAt(formatVersionTimestamp(view.savedAt()))
-        .originProposalId(view.originProposalId());
+        .originProposalId(view.originProposalId())
+        .replaceTopicIds(new java.util.ArrayList<>(view.replaceTopicIds()));
   }
 
   /** One archived version, verbatim; authorised against the version's stored owner. */

@@ -128,24 +128,21 @@ class DepartmentDataProtectionServiceTest {
   }
 
   @Test
-  void draftSave_Should_keepSharedLink_And_parkDraftInline_When_departmentReferencesOne() {
+  void draftSave_Should_keepSharedLink_And_parkDraftInDraftColumn_When_departmentReferencesOne() {
     // A draft must not change what the public sees: the reference stays, so the read path keeps
-    // resolving the inherited text while the draft waits in the otherwise-unused inline column.
+    // resolving the inherited text while the draft waits in the department's draft column.
     when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
     var department = existingDepartment();
     var referenced = sharedDpp();
     department.setDpp(referenced);
 
-    var status =
-        service.publishDepartmentDataPrivacy(7L, 42L, Map.of("de", "<p>entwurf</p>"), null, false);
-
-    assertThat(status).isEqualTo(PublicationStatus.DRAFT);
+    service.publishDepartmentDataPrivacy(7L, 42L, Map.of("de", "<p>entwurf</p>"), null, false);
 
     var saved = ArgumentCaptor.forClass(AgencyTopic.class);
     verify(agencyTopicRepository).save(saved.capture());
     assertThat(saved.getValue().getDpp()).as("draft must not unshare").isSameAs(referenced);
-    assertThat(saved.getValue().getContentDpp()).contains("entwurf");
-    assertThat(saved.getValue().getPublicationStatus()).isEqualTo(PublicationStatus.DRAFT);
+    assertThat(saved.getValue().getContentDppDraft()).contains("entwurf");
+    assertThat(saved.getValue().getContentDpp()).isNull();
     assertThat(referenced.getContent()).isEqualTo("{\"de\":\"<p>alt</p>\"}");
   }
 
@@ -189,6 +186,7 @@ class DepartmentDataProtectionServiceTest {
 
     assertThat(view.content()).isEqualTo("{\"de\":\"<p>entwurf</p>\"}");
     assertThat(view.publicationStatus()).isEqualTo(PublicationStatus.DRAFT);
+    assertThat(view.hasDraft()).as("a legacy inline draft is still a draft").isTrue();
   }
 
   @Test
@@ -290,18 +288,178 @@ class DepartmentDataProtectionServiceTest {
   }
 
   @Test
-  void unpublish_Should_closeTheOpenVersion_ratherThanLeavingItInForce() {
+  void draftSave_Should_keepThePublishedTextLive_When_theDepartmentIsPublished() {
+    // ORISO-Admin#1724: saving a draft on a published Fachbereich took the public text offline —
+    // the draft overwrote the published wording, flipped the status to DRAFT and closed the
+    // version, so the public fell through to the agency/Träger text. A draft must change nothing
+    // the public sees and nothing in the published history.
     when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
     final var department = existingDepartment();
     department.setId(4711L);
+    department.setContentDpp("{\"de\":\"<p>live</p>\"}");
+    department.setConsentText("{\"de\":\"Ich habe die {{legal_links}} gelesen.\"}");
     department.setPublicationStatus(PublicationStatus.PUBLISHED);
 
-    service.publishDepartmentDataPrivacy(7L, 42L, Map.of("de", "<p>zurueckgezogen</p>"), null, false);
+    var status =
+        service.publishDepartmentDataPrivacy(
+            7L, 42L, Map.of("de", "<p>entwurf</p>"), Map.of("de", "Ich bin"), false);
 
-    // Public resolution now falls through to the agency level, so a snapshot still reading as
-    // "in force" would make the history assert the opposite of what help-seekers are shown.
+    assertThat(status).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getPublicationStatus()).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getContentDpp()).isEqualTo("{\"de\":\"<p>live</p>\"}");
+    assertThat(department.getConsentText()).contains("{{legal_links}}");
+    assertThat(department.getContentDppDraft()).contains("entwurf");
+    assertThat(department.getConsentTextDraft()).contains("Ich bin");
+    assertThat(department.getDppDraftSavedAt()).isNotNull();
+    verifyNoInteractions(legalTextVersionService);
+  }
+
+  @Test
+  void draftSave_Should_keepThePublishedConsent_When_theFieldIsOmitted() {
+    // "Absent keeps" applies to the draft as well: an Admin build without the consent field must
+    // not draft away the sentence that would then be promoted on publish.
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setContentDpp("{\"de\":\"<p>live</p>\"}");
+    department.setConsentText("{\"de\":\"Ich habe die {{legal_links}} gelesen.\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+
+    service.publishDepartmentDataPrivacy(7L, 42L, Map.of("de", "<p>entwurf</p>"), null, false);
+
+    assertThat(department.getConsentTextDraft()).contains("{{legal_links}}");
+  }
+
+  @Test
+  void publish_Should_promoteTheDraft_And_clearIt() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setId(4711L);
+    department.setContentDpp("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+    department.setContentDppDraft("{\"de\":\"<p>entwurf</p>\"}");
+    department.setConsentTextDraft("{\"de\":\"Entwurf {{legal_links}}\"}");
+    department.setDppDraftSavedAt(java.time.LocalDateTime.now());
+
+    service.publishDepartmentDataPrivacy(7L, 42L, Map.of("de", "<p>neu</p>"), null, true);
+
+    assertThat(department.getContentDpp()).contains("neu");
+    assertThat(department.getConsentText())
+        .as("an omitted consent field promotes the drafted sentence")
+        .contains("Entwurf {{legal_links}}");
+    assertThat(department.getContentDppDraft()).isNull();
+    assertThat(department.getConsentTextDraft()).isNull();
+    assertThat(department.getDppDraftSavedAt()).isNull();
     verify(legalTextVersionService)
-        .supersedeCurrent(LegalTextLevel.DEPARTMENT, 4711L, LegalTextKind.DPP);
+        .recordPublication(
+            eq(LegalTextLevel.DEPARTMENT),
+            eq(4711L),
+            eq(LegalTextKind.DPP),
+            any(),
+            anyString(),
+            anyString());
+  }
+
+  @Test
+  void read_Should_returnTheDraft_withFlag_When_aPublishedDepartmentHasOne() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    var department = existingDepartment();
+    var savedAt = java.time.LocalDateTime.of(2026, 12, 4, 10, 15, 30);
+    department.setContentDpp("{\"de\":\"<p>live</p>\"}");
+    department.setConsentText("{\"de\":\"live {{legal_links}}\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+    department.setContentDppDraft("{\"de\":\"<p>entwurf</p>\"}");
+    department.setConsentTextDraft("{\"de\":\"entwurf\"}");
+    department.setDppDraftSavedAt(savedAt);
+
+    var view = service.getDepartmentDataPrivacy(7L, 42L);
+
+    assertThat(view.content()).isEqualTo("{\"de\":\"<p>entwurf</p>\"}");
+    assertThat(view.consentText()).isEqualTo("{\"de\":\"entwurf\"}");
+    assertThat(view.publicationStatus())
+        .as("the status keeps answering what the public sees")
+        .isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(view.hasDraft()).isTrue();
+    assertThat(view.draftSavedAt()).isEqualTo(savedAt);
+  }
+
+  @Test
+  void read_Should_flagNoDraft_When_onlyThePublishedTextExists() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    var department = existingDepartment();
+    department.setContentDpp("{\"de\":\"<p>live</p>\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+
+    var view = service.getDepartmentDataPrivacy(7L, 42L);
+
+    assertThat(view.content()).isEqualTo("{\"de\":\"<p>live</p>\"}");
+    assertThat(view.hasDraft()).isFalse();
+    assertThat(view.draftSavedAt()).isNull();
+  }
+
+  @Test
+  void discardDraft_Should_clearOnlyTheDraft() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setContentDpp("{\"de\":\"<p>live</p>\"}");
+    department.setConsentText("{\"de\":\"live {{legal_links}}\"}");
+    department.setPublicationStatus(PublicationStatus.PUBLISHED);
+    department.setContentDppDraft("{\"de\":\"<p>entwurf</p>\"}");
+    department.setConsentTextDraft("{\"de\":\"entwurf\"}");
+    department.setDppDraftSavedAt(java.time.LocalDateTime.now());
+
+    service.discardDepartmentDataPrivacyDraft(7L, 42L);
+
+    assertThat(department.getContentDppDraft()).isNull();
+    assertThat(department.getConsentTextDraft()).isNull();
+    assertThat(department.getDppDraftSavedAt()).isNull();
+    assertThat(department.getContentDpp()).isEqualTo("{\"de\":\"<p>live</p>\"}");
+    assertThat(department.getConsentText()).contains("live");
+    assertThat(department.getPublicationStatus()).isEqualTo(PublicationStatus.PUBLISHED);
+    verify(agencyTopicRepository).save(department);
+    verifyNoInteractions(legalTextVersionService);
+  }
+
+  @Test
+  void discardDraft_Should_clearALegacyInlineDraft_When_nothingIsPublished() {
+    // Drafts saved before the draft columns existed sit inline with status DRAFT. They never
+    // reached the public, so discarding them is safe — and the editor has to stop showing them.
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    department.setContentDpp("{\"de\":\"<p>alter entwurf</p>\"}");
+    department.setConsentText("{\"de\":\"entwurf\"}");
+    department.setPublicationStatus(PublicationStatus.DRAFT);
+
+    service.discardDepartmentDataPrivacyDraft(7L, 42L);
+
+    assertThat(department.getContentDpp()).isNull();
+    assertThat(department.getConsentText()).isNull();
+    assertThat(department.getPublicationStatus()).isEqualTo(PublicationStatus.DRAFT);
+  }
+
+  @Test
+  void discardDraft_Should_keepTheBackfillAnchor_When_itMatchesTheReference() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
+    final var department = existingDepartment();
+    var referenced = sharedDpp();
+    department.setDpp(referenced);
+    department.setContentDpp(referenced.getContent());
+    department.setPublicationStatus(PublicationStatus.DRAFT);
+
+    service.discardDepartmentDataPrivacyDraft(7L, 42L);
+
+    assertThat(department.getContentDpp()).isEqualTo(referenced.getContent());
+    assertThat(department.getDpp()).isSameAs(referenced);
+  }
+
+  @Test
+  void discardDraft_Should_throwAccessDenied_When_restrictedAdminDoesNotOwnTheAgency() {
+    when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(true);
+    when(authenticatedUser.requireUserId()).thenReturn("admin-1");
+    when(userAdminService.getAdminUserAgencyIds("admin-1")).thenReturn(List.of(99L));
+
+    assertThatExceptionOfType(AgencyAccessDeniedException.class)
+        .isThrownBy(() -> service.discardDepartmentDataPrivacyDraft(7L, 42L));
+    verify(agencyTopicRepository, never()).save(any());
   }
 
   @Test
@@ -323,7 +481,7 @@ class DepartmentDataProtectionServiceTest {
         7L, 42L, Map.of("de", "<p>Entwurf</p>"), Map.of("de", "Ich bin"), false);
 
     // The gate is publication, not typing.
-    assertThat(department.getConsentText()).contains("Ich bin");
+    assertThat(department.getConsentTextDraft()).contains("Ich bin");
   }
 
   @Test
@@ -465,20 +623,20 @@ class DepartmentDataProtectionServiceTest {
   }
 
   @Test
-  void publish_Should_overwriteContent_andFlipPublishedBackToDraft_When_republishedAsDraft() {
+  void draftAfterPublish_Should_keepThePublishedWording() {
     when(authenticatedUser.hasRestrictedAgencyPriviliges()).thenReturn(false);
     var department = existingDepartment();
 
     service.publishDepartmentDataPrivacy(7L, 42L, Map.of("de", "<p>final</p>"), null, true);
     assertThat(department.getPublicationStatus()).isEqualTo(PublicationStatus.PUBLISHED);
 
-    // a second call as draft overwrites the content and reverts the status
     var status =
         service.publishDepartmentDataPrivacy(7L, 42L, Map.of("de", "<p>revised</p>"), null, false);
 
-    assertThat(status).isEqualTo(PublicationStatus.DRAFT);
-    assertThat(department.getPublicationStatus()).isEqualTo(PublicationStatus.DRAFT);
-    assertThat(department.getContentDpp()).contains("revised").doesNotContain("final");
+    assertThat(status).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getPublicationStatus()).isEqualTo(PublicationStatus.PUBLISHED);
+    assertThat(department.getContentDpp()).contains("final").doesNotContain("revised");
+    assertThat(department.getContentDppDraft()).contains("revised");
   }
 
   @Test

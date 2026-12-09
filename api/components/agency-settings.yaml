@@ -141,6 +141,36 @@ components:
         mediaAiScanSupervisionChats:
           type: boolean
           example: true
+        multipleSupervisors:
+          type: boolean
+          description: Permission to configure multiple supervisors.
+        teamDiscussionAfterAccept:
+          type: boolean
+          example: true
+        teamDiscussion:
+          type: boolean
+          example: true
+        videoCallsTeamDiscussions:
+          type: boolean
+          example: true
+        audioCallsTeamDiscussions:
+          type: boolean
+          example: true
+        voiceMessagesTeamDiscussions:
+          type: boolean
+          example: true
+        threadsTeamDiscussions:
+          type: boolean
+          example: true
+        mediaUploadTeamDiscussions:
+          type: boolean
+          example: true
+        mediaInlineDisplayTeamDiscussions:
+          type: boolean
+          example: true
+        mediaAiScanTeamDiscussions:
+          type: boolean
+          example: true
 
     AgencyAdminControls:
       type: object
@@ -156,9 +186,64 @@ components:
         enforcedPermissionToggles:
           $ref: '#/components/schemas/AgencyAdminAllowedPermissionToggles'
 
+    AgencyPermissionPolicy:
+      type: object
+      required: [value, mode, inherited]
+      properties:
+        value:
+          type: boolean
+        mode:
+          type: string
+          enum: [ENFORCED, SUGGESTED]
+        inherited:
+          type: boolean
+
+    AgencyCaseSharingMode:
+      type: string
+      description: >-
+        How the counsellors of this counselling centre share a Mailberatung case
+        (ORISO-TenantService#374). CASE_HANDOVER = one counsellor owns the case and can hand it
+        over; TEAM_COUNSELLING = every counsellor of the centre sees every case; NONE = the case
+        stays with the counsellor who accepted it.
+      enum: [CASE_HANDOVER, TEAM_COUNSELLING, NONE]
+
+    AgencyCaseSharingPolicy:
+      type: object
+      required: [value, mode, inherited]
+      properties:
+        value:
+          $ref: '#/components/schemas/AgencyCaseSharingMode'
+        mode:
+          type: string
+          enum: [ENFORCED, SUGGESTED]
+        inherited:
+          type: boolean
+
     Settings:
       type: object
       properties:
+        caseSharingMode:
+          allOf:
+            - $ref: '#/components/schemas/AgencyCaseSharingMode'
+          description: >-
+            The centre's own case sharing choice (ORISO-TenantService#374). Absent = none of its
+            own: the Traeger's choice applies, except that a centre with teamAgency under a
+            Traeger without case handover reads TEAM_COUNSELLING. Applies only while the Traeger
+            or platform has not made its choice a requirement. An update without this key keeps
+            the stored value.
+        caseSharing:
+          allOf:
+            - $ref: '#/components/schemas/AgencyCaseSharingPolicy'
+          readOnly: true
+          description: >-
+            Effective case sharing mode of this centre (ORISO-TenantService#374), resolved from
+            platform, Traeger and caseSharingMode. Never stored.
+        permissionPolicies:
+          type: object
+          readOnly: true
+          description: Effective feature policies resolved from this agency's Traeger and supported agency overrides. Account and handover policies remain Traeger-owned. Never written as agency overrides.
+          additionalProperties:
+            $ref: '#/components/schemas/AgencyPermissionPolicy'
         counsellorTopicPermission:
           type: string
           enum: [NONE, SELECT_EXISTING, CREATE]
@@ -170,6 +255,15 @@ components:
             without this key leaves the stored value unchanged. The prefill is done by the Admin
             UI only: an invite that omits topicPermission is stored by the UserService as
             SELECT_EXISTING, not as this agency default.
+        featureLiveChatFurtherCounsellingEnabled:
+          type: boolean
+          description: >-
+            Agency-owned switch "Weitere Beratung im Live-Chat empfehlen" (ORISO-Frontend#2251).
+            true lets the counsellor who accepted an anonymous live chat of this agency recommend
+            further counselling. Absent or null means off. Served as stored, never cascaded from
+            the Traeger or the platform and never governed by a tenant permission policy. Only
+            Traeger and platform admins may change it: an update without this key, or any update
+            by a restricted agency admin, keeps the stored value.
         featureStatisticsEnabled:
           type: boolean
           example: false
@@ -357,6 +451,57 @@ components:
           type: boolean
           example: false
           description: "AI media scan when a user is in supervision mode."
+        featureMultipleSupervisorsEnabled:
+          type: boolean
+          description: Multiple supervisors require explicit tenant and agency consent.
+        featureTeamDiscussionAfterAcceptEnabled:
+          type: boolean
+          example: false
+          description: "May the team chat on an enquiry continue after the enquiry is accepted? Off = archived read-only at accept (ADR-016). Group teamDiscussion. ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureTeamDiscussionEnabled:
+          type: boolean
+          example: true
+          description: "Master toggle for the team chat on an open enquiry (team discussion, ORISO-Frontend#2491). Governed like featureSupervisionEnabled. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureVideoCallsTeamDiscussionsEnabled:
+          type: boolean
+          example: true
+          description: "Enable the video call button in team discussions (team chat on an open enquiry). ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureAudioCallsTeamDiscussionsEnabled:
+          type: boolean
+          example: true
+          description: "Enable the audio call button in team discussions (team chat on an open enquiry). ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureVoiceMessagesTeamDiscussionsEnabled:
+          type: boolean
+          example: true
+          description: "Enable voice messages in team discussions (team chat on an open enquiry). ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureThreadsTeamDiscussionsEnabled:
+          type: boolean
+          example: true
+          description: "Enable threads in team discussions (team chat on an open enquiry). ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureMediaUploadTeamDiscussionsEnabled:
+          type: boolean
+          example: true
+          description: "Enable media upload in team discussions (team chat on an open enquiry). ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureMediaInlineDisplayTeamDiscussionsEnabled:
+          type: boolean
+          example: true
+          description: "Inline media display in team discussions (team chat on an open enquiry). ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureMediaAiScanTeamDiscussionsEnabled:
+          type: boolean
+          example: false
+          description: "AI media scan in team discussions (team chat on an open enquiry). ORISO-Frontend#2491. Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureDirectInviteChatEnabled:
+          type: boolean
+          example: true
+          description: "Direkteinladung erlauben for chats: counsellors may invite a person directly by link (ADR-029 §6). Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureDirectInviteAudioEnabled:
+          type: boolean
+          example: true
+          description: "Direkteinladung erlauben for audio calls: counsellors may invite a person directly by link (ADR-029 §6). Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
+        featureDirectInviteVideoEnabled:
+          type: boolean
+          example: true
+          description: "Direkteinladung erlauben for video calls: counsellors may invite a person directly by link (ADR-029 §6). Unset inherits the Traeger value. On the public agency response this is the effective value: Traeger AND Beratungsstelle; a Traeger 'off' always wins (ADR-013)."
         featureToolsOICDToken:
           type: string
           example: "1234-1234-1234-1234"
