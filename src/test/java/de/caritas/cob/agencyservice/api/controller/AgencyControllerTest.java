@@ -305,7 +305,7 @@ class AgencyControllerTest {
 
   @Test
   void getAvailableAgencyTopicIds_Should_ReturnTheTopicIdsWithoutEnrichment() throws Exception {
-    when(agencyService.getAgenciesTopics()).thenReturn(List.of(3, 7));
+    when(agencyService.getAvailableTopicIdsForRegistration()).thenReturn(List.of(3, 7));
 
     mvc.perform(get(PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS).accept(MediaType.APPLICATION_JSON))
         .andExpect(status().isOk())
@@ -319,7 +319,7 @@ class AgencyControllerTest {
   @Test
   void getAvailableAgencyTopicIds_Should_ReturnAnEmptyArray_When_NoTopicIsAvailable()
       throws Exception {
-    when(agencyService.getAgenciesTopics()).thenReturn(List.of());
+    when(agencyService.getAvailableTopicIdsForRegistration()).thenReturn(List.of());
 
     mvc.perform(get(PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS).accept(MediaType.APPLICATION_JSON))
         .andExpect(status().isOk())

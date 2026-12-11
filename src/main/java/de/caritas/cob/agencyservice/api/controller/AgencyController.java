@@ -195,7 +195,7 @@ public class AgencyController implements AgenciesApi {
    */
   @Override
   public ResponseEntity<List<Integer>> getAvailableAgencyTopicIds() {
-    return ResponseEntity.ok(agencyService.getAgenciesTopics());
+    return ResponseEntity.ok(agencyService.getAvailableTopicIdsForRegistration());
   }
 
   /**

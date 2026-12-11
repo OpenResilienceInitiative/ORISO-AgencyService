@@ -666,6 +666,45 @@ class AgencyAdminServiceTest {
     verify(this.agencyTopicEnrichmentService).enrichAgencyWithTopics(agency);
   }
 
+  /**
+   * The validator ran before the row lock; a status activation may have committed in between.
+   * Inside the lock the refreshed status decides: here the agency is active again, so removing
+   * its last topic must be refused and nothing saved.
+   */
+  @Test
+  void updateAgency_Should_RefuseRemovingTheLastTopic_When_TheLockedAgencyIsActive() {
+    var agency = Agency.builder().id(AGENCY_ID).name("Locked").consultingTypeId(1).offline(false)
+        .build();
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyTopicRepository.findAllByAgencyId(AGENCY_ID))
+        .thenReturn(Lists.newArrayList(AgencyTopic.builder().agency(agency).topicId(1L).build()));
+    var update = new UpdateAgencyDTO().name("Locked").topicIds(Lists.newArrayList());
+
+    var exception = assertThrows(
+        de.caritas.cob.agencyservice.api.exception.httpresponses.InvalidOfflineStatusException.class,
+        () -> agencyAdminService.updateAgency(AGENCY_ID, update));
+
+    assertEquals(
+        de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason
+            .AGENCY_CONTAINS_NO_TOPICS, exception.getHttpStatusExceptionReason());
+    assertEquals("topicIds", exception.getField());
+    verify(agencyRepository, never()).save(any());
+  }
+
+  @Test
+  void updateAgency_Should_RefuseAnActivationWithoutTopic_When_ItsTopicWasRemovedMeanwhile() {
+    var agency = Agency.builder().id(AGENCY_ID).name("Locked").consultingTypeId(1).offline(true)
+        .build();
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyTopicRepository.findAllByAgencyId(AGENCY_ID)).thenReturn(Lists.newArrayList());
+    var update = new UpdateAgencyDTO().name("Locked").offline(false);
+
+    assertThrows(
+        de.caritas.cob.agencyservice.api.exception.httpresponses.InvalidOfflineStatusException.class,
+        () -> agencyAdminService.updateAgency(AGENCY_ID, update));
+    verify(agencyRepository, never()).save(any());
+  }
+
   @Test
   void updateAgency_Should_SaveAgencyChanges_WhenAgencyIsFoundAndDemographicsFeatureIsEnabled() {
     // given

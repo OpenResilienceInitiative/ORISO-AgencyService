@@ -1,5 +1,6 @@
 package de.caritas.cob.agencyservice.api.admin.validation;
 
+import org.springframework.core.annotation.AnnotationAwareOrderComparator;
 import de.caritas.cob.agencyservice.api.admin.validation.validators.ConcreteAgencyValidator;
 import de.caritas.cob.agencyservice.api.admin.validation.validators.annotation.CreateAgencyValidator;
 import de.caritas.cob.agencyservice.api.admin.validation.validators.annotation.UpdateAgencyValidator;
@@ -34,6 +35,7 @@ public class AgencyValidator {
         .getBeansOfType(ConcreteAgencyValidator.class)
         .values()
         .stream()
+        .sorted(AnnotationAwareOrderComparator.INSTANCE)
         .filter(c -> c.getClass().isAnnotationPresent(CreateAgencyValidator.class))
         .forEach(validator -> validator.validate(fromAgencyDto(agencyDto)));
   }
@@ -48,6 +50,8 @@ public class AgencyValidator {
         .getBeansOfType(ConcreteAgencyValidator.class)
         .values()
         .stream()
+        // @Order: access checks first, so a foreign admin gets 403, not a hint about the agency
+        .sorted(AnnotationAwareOrderComparator.INSTANCE)
         .filter(c -> c.getClass().isAnnotationPresent(UpdateAgencyValidator.class))
         .forEach(validator -> validator.validate(fromUpdateAgencyDto(agencyId, updateAgencyDTO)));
   }

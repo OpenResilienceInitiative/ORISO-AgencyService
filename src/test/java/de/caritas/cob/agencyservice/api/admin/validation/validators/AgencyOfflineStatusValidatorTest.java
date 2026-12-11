@@ -188,10 +188,20 @@ class AgencyOfflineStatusValidatorTest {
   }
 
   private static void assertNoTopicsReason(Runnable validation) {
+    assertNoTopicsReason("offline", validation);
+  }
+
+  /** The field names what the request changed: its topics, else the offline status. */
+  private static void assertNoTopicsReason(String field, Runnable validation) {
     var exception = assertThrows(InvalidOfflineStatusException.class, validation::run);
     org.junit.jupiter.api.Assertions.assertEquals(
         HttpStatusExceptionReason.AGENCY_CONTAINS_NO_TOPICS,
         exception.getHttpStatusExceptionReason());
+    var body = de.caritas.cob.agencyservice.api.exception.httpresponses.ValidationErrorResponse
+        .from(exception);
+    org.junit.jupiter.api.Assertions.assertEquals(field, body.field());
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "An active counselling centre needs at least one topic.", body.message());
   }
 
   @org.junit.jupiter.api.Test
@@ -215,14 +225,14 @@ class AgencyOfflineStatusValidatorTest {
   @org.junit.jupiter.api.Test
   void activatingWhileRemovingTheLastTopicIsRefused() throws Exception {
     var validator = topicValidator(true, List.of(3L));
-    assertNoTopicsReason(() -> validator.validate(request(false, List.of())));
+    assertNoTopicsReason("topicIds", () -> validator.validate(request(false, List.of())));
   }
 
   @org.junit.jupiter.api.Test
   void removingTheLastTopicOfAnActiveAgencyIsRefused() throws Exception {
     var validator = topicValidator(false, List.of(3L));
-    assertNoTopicsReason(() -> validator.validate(request(null, List.of())));
-    assertNoTopicsReason(() -> validator.validate(request(false, List.of())));
+    assertNoTopicsReason("topicIds", () -> validator.validate(request(null, List.of())));
+    assertNoTopicsReason("topicIds", () -> validator.validate(request(false, List.of())));
   }
 
   @org.junit.jupiter.api.Test

@@ -2601,6 +2601,10 @@ components:
           example: false
         topicIds:
           type: array
+          nullable: true
+          description: >-
+            Omit (or send null) to keep the stored topics; send an empty array
+            to remove them all. An active agency needs at least one topic.
           items:
             type: integer
             format: int64

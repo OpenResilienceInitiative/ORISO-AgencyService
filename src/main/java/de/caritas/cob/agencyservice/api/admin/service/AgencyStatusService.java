@@ -65,9 +65,8 @@ public class AgencyStatusService {
   }
 
   /**
-   * A status command never changes topics. The generated DTO defaults {@code topicIds} to an
-   * empty list, which the validators would read as "remove every topic"; {@code null} makes them
-   * check the stored topics instead.
+   * A status command never changes topics: {@code topicIds} stays {@code null} (= keep), so the
+   * validators check the stored topics.
    */
   private static UpdateAgencyDTO statusOnly() {
     return new UpdateAgencyDTO().topicIds(null);

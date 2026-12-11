@@ -19,9 +19,11 @@ import de.caritas.cob.agencyservice.api.repository.agencypostcoderange.AgencyPos
 import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
 import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository;
 import de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model.ExtendedConsultingTypeResponseDTO;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -58,43 +60,58 @@ public class AgencyOfflineStatusValidator implements ConcreteAgencyValidator {
       }
     }
 
-    if (wouldBeOnlineWithoutTopic(validateAgencyDto)) {
-      throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_TOPICS);
-    }
+    topicRuleViolation(validateAgencyDto).ifPresent(field -> {
+      throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_TOPICS, field);
+    });
 
     if (isFalse(validateAgencyDto.getOffline()) && hasNoConsultant(validateAgencyDto)) {
       throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_CONSULTANTS);
     }
   }
 
-  /**
-   * Topics are always on (decision of 11 Dec 2026, ORISO-Frontend#2926): an agency may only go
-   * online with at least one topic, and an online agency may not lose its last topic. The topic
-   * ids of the request win when it carries any, otherwise the stored ones count. Agencies that
-   * were already online without a topic stay online while their topics do not change.
-   */
-  private boolean wouldBeOnlineWithoutTopic(ValidateAgencyDTO validateAgencyDto) {
+  private Optional<String> topicRuleViolation(ValidateAgencyDTO validateAgencyDto) {
     if (validateAgencyDto.getId() == null) {
-      return false;
+      return Optional.empty();
     }
     Agency stored = agencyRepository.findById(validateAgencyDto.getId())
         .orElseThrow(NotFoundException::new);
-    boolean online = nonNull(validateAgencyDto.getOffline())
-        ? isFalse(validateAgencyDto.getOffline()) : !stored.isOffline();
-    if (!online) {
-      return false;
+    boolean resultingOffline = nonNull(validateAgencyDto.getOffline())
+        ? validateAgencyDto.getOffline() : stored.isOffline();
+    if (resultingOffline) {
+      return Optional.empty();
     }
-    Set<Long> storedTopicIds = storedTopicIdsOf(stored.getId());
-    List<Long> requestedTopicIds = validateAgencyDto.getTopicIds();
-    boolean activation = stored.isOffline();
+    return topicRuleViolation(stored.isOffline(), false,
+        storedTopicIdsOf(stored.getId()), validateAgencyDto.getTopicIds());
+  }
+
+  /**
+   * Topics are always on (decision of 11 Dec 2026, ORISO-Frontend#2926): an agency may only go
+   * online with at least one topic, and an online agency may not lose its last topic. The topic
+   * ids of the request win when it carries any ({@code null} keeps the stored ones). Agencies that
+   * were already online without a topic stay online while their topics do not change.
+   *
+   * @return the request field to point at ({@code topicIds} when the request changed the topics,
+   *     else {@code offline}), or empty when the rule holds
+   */
+  public static Optional<String> topicRuleViolation(boolean storedOffline,
+      boolean resultingOffline, Collection<Long> storedTopicIds, List<Long> requestedTopicIds) {
+    if (resultingOffline) {
+      return Optional.empty();
+    }
+    Set<Long> stored = new HashSet<>(storedTopicIds);
+    stored.remove(null);
     boolean topicsChange = nonNull(requestedTopicIds)
-        && !storedTopicIds.equals(new HashSet<>(requestedTopicIds));
-    if (!activation && !topicsChange) {
-      return false;
+        && !stored.equals(new HashSet<>(requestedTopicIds));
+    if (!storedOffline && !topicsChange) {
+      return Optional.empty();
     }
-    return nonNull(requestedTopicIds)
+    boolean noTopic = nonNull(requestedTopicIds)
         ? requestedTopicIds.stream().noneMatch(Objects::nonNull)
-        : storedTopicIds.isEmpty();
+        : stored.isEmpty();
+    if (!noTopic) {
+      return Optional.empty();
+    }
+    return Optional.of(topicsChange ? "topicIds" : "offline");
   }
 
   private Set<Long> storedTopicIdsOf(Long agencyId) {

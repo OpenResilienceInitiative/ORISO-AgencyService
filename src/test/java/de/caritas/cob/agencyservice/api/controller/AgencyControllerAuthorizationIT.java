@@ -71,14 +71,14 @@ public class AgencyControllerAuthorizationIT {
   @Test
   public void getAvailableAgencyTopicIds_Should_BePublic_And_ReturnTheIdsWithoutEnrichment()
       throws Exception {
-    when(agencyService.getAgenciesTopics()).thenReturn(List.of(3, 7));
+    when(agencyService.getAvailableTopicIdsForRegistration()).thenReturn(List.of(3, 7));
 
     // anonymous, and without the CSRF cookie/header pair: registration calls it before login
     mvc.perform(get(PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$", org.hamcrest.Matchers.contains(3, 7)));
 
-    verify(this.agencyService, times(1)).getAgenciesTopics();
+    verify(this.agencyService, times(1)).getAvailableTopicIdsForRegistration();
     // not taken for /agencies/{agencyIds}
     verify(this.agencyService, org.mockito.Mockito.never())
         .getAgencies(org.mockito.ArgumentMatchers.anyList());

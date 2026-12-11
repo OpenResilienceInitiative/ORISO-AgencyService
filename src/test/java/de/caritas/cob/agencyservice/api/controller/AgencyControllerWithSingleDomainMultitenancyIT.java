@@ -102,6 +102,27 @@ class AgencyControllerWithSingleDomainMultitenancyIT {
         .thenAnswer(call -> new RestrictedTenantDTO().id(call.getArgument(0)));
   }
 
+  /**
+   * Single domain: the request resolves to the main tenant (1 here), but registration searches
+   * every Träger, so the offered topics must come from every Träger too (agency 1734, tenant 2).
+   */
+  @Test
+  @Sql(scripts = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements =
+      "INSERT INTO AGENCY_TOPIC (ID, AGENCY_ID, TOPIC_ID, CREATE_DATE, UPDATE_DATE) "
+          + "VALUES (17340, 1734, 77, '2026-12-11 10:00:00', '2026-12-11 10:00:00')")
+  void getAvailableAgencyTopicIds_Should_IncludeTopicsOfEveryTenant() throws Exception {
+    when(tenantControllerApi.getRestrictedTenantDataBySubdomain("app", null))
+        .thenReturn(new RestrictedTenantDTO().id(1L));
+    TenantContext.setCurrentTenant(1L);
+    try {
+      mvc.perform(get("/agencies/topics/available").accept(MediaType.APPLICATION_JSON))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$", org.hamcrest.Matchers.hasItems(0, 1, 77)));
+    } finally {
+      TenantContext.clear();
+    }
+  }
+
   @Test
   void getAgencies_Should_ReturnOk_AndSkipConsultingTypeParamInAgencySearch_When_MatchingSearchParametersAreProvided() throws Exception {
     mvc.perform(

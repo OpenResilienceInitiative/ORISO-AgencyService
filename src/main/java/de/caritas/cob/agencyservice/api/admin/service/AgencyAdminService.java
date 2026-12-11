@@ -1,5 +1,6 @@
 package de.caritas.cob.agencyservice.api.admin.service;
 
+import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_CONTAINS_NO_TOPICS;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_DEFAULT_AGENCY;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_TEAM_AGENCY;
 import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.TEAM_AGENCY;
@@ -8,6 +9,8 @@ import static java.util.Objects.nonNull;
 import static org.apache.commons.lang3.Validate.notNull;
 
 import com.google.common.base.Joiner;
+import de.caritas.cob.agencyservice.api.admin.validation.validators.AgencyOfflineStatusValidator;
+import de.caritas.cob.agencyservice.api.exception.httpresponses.InvalidOfflineStatusException;
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminFullResponseDTOBuilder;
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySettingsService;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdAllocationService;
@@ -373,6 +376,7 @@ public class AgencyAdminService {
     // Validation/OSIV may have loaded this entity before another request changed its status.
     // Acquire a fresh snapshot before merging metadata; a lock alone leaves managed fields stale.
     entityManager.refresh(agency, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    assertActiveAgencyKeepsATopic(agency, updateAgencyDTO);
     agencyAdminControlsService.assertSettingsUpdateAllowed(
         agencySettingsService.toSettings(agency.getSettings()), updateAgencyDTO.getSettings(), agency.getTenantId());
     // Read the stored wording before the merge overwrites it: what makes an agency-level save a
@@ -395,6 +399,23 @@ public class AgencyAdminService {
         ownCaseSharingMode(updatedAgency.getSettings()), updatedAgency.isTeamAgency(),
         AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
     return buildAgencyAdminFullResponse(updatedAgency);
+  }
+
+  /**
+   * The validator ran before the row lock, so a status change committed in between could make
+   * its verdict stale (e.g. topicIds=[] racing an activation). Re-check the topic rule against the
+   * refreshed status and the current topics while the lock is held.
+   */
+  private void assertActiveAgencyKeepsATopic(Agency lockedAgency,
+      UpdateAgencyDTO updateAgencyDTO) {
+    var storedTopicIds = agencyTopicRepository.findAllByAgencyId(lockedAgency.getId()).stream()
+        .map(AgencyTopic::getTopicId).toList();
+    AgencyOfflineStatusValidator.topicRuleViolation(lockedAgency.isOffline(),
+            resolveOfflineForUpdate(lockedAgency, updateAgencyDTO), storedTopicIds,
+            updateAgencyDTO.getTopicIds())
+        .ifPresent(field -> {
+          throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_TOPICS, field);
+        });
   }
 
   /**

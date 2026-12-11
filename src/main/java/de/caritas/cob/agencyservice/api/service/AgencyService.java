@@ -41,8 +41,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.Optional;
 import java.util.function.Supplier;
 import java.util.function.Function;
@@ -170,7 +173,8 @@ public class AgencyService {
     var mutableResponseDTO = Lists.newArrayList(agencyResponseDTOs);
 
     if (agencyResponseDTOs.isEmpty()) {
-      addWhiteSpotAgency(consultingTypeSettings, mutableResponseDTO, ownTenant, mainTenant);
+      addWhiteSpotAgency(consultingTypeSettings, topicId, mutableResponseDTO, ownTenant,
+          mainTenant);
     }
 
     return mutableResponseDTO;
@@ -183,6 +187,58 @@ public class AgencyService {
     var mainTenant = requestMainTenantLookup();
     return convertToFullAgencyResponses(
         operationalAgencies(agencies, ownTenant), ownTenant, mainTenant);
+  }
+
+  /**
+   * Topic ids with at least one online, non-deleted agency of an available Träger, read from the
+   * same repository as the public search (every Träger in single-domain mode), so registration
+   * offers exactly the topics the search can serve. A Träger whose data cannot be read is skipped
+   * instead of failing the whole list.
+   */
+  public List<Integer> getAvailableTopicIdsForRegistration() {
+    var topics = getAgencyRepositoryForSearch().findAvailableAgencyTopics();
+    var available = availableTenants(topics.stream().map(AgencyRepository.AvailableTopic::getTenantId)
+        .filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new)));
+    return topics.stream()
+        .filter(topic -> topic.getTenantId() == null || available.contains(topic.getTenantId()))
+        .map(topic -> Math.toIntExact(topic.getTopicId()))
+        .distinct()
+        .sorted()
+        .toList();
+  }
+
+  private Set<Long> availableTenants(Set<Long> tenantIds) {
+    Map<Long, RestrictedTenantDTO> tenants = new HashMap<>();
+    if (!tenantIds.isEmpty()) {
+      try {
+        tenantService.getRestrictedTenantDataByTenantIds(tenantIds).stream()
+            .filter(tenant -> tenant != null && tenantIds.contains(tenant.getId()))
+            .forEach(tenant -> tenants.putIfAbsent(tenant.getId(), tenant));
+      } catch (RuntimeException exception) {
+        log.warn("Batch Träger lookup for available topics failed ({}); looking up one by one",
+            exception.getClass().getSimpleName());
+      }
+    }
+    Set<Long> available = new HashSet<>();
+    for (Long tenantId : tenantIds) {
+      var tenant = tenants.containsKey(tenantId) ? tenants.get(tenantId) : singleTenant(tenantId);
+      if (tenant == null) {
+        log.warn("Skipping the topics of Träger {}: its data cannot be read", tenantId);
+      } else if (!TenantService.isUnavailable(tenant)) {
+        available.add(tenantId);
+      }
+    }
+    return available;
+  }
+
+  private RestrictedTenantDTO singleTenant(Long tenantId) {
+    try {
+      return tenantService.getRestrictedTenantDataByTenantId(tenantId);
+    } catch (RuntimeException exception) {
+      log.warn("Träger {} lookup for available topics failed ({})", tenantId,
+          exception.getClass().getSimpleName());
+      return null;
+    }
   }
 
   public List<Integer> getAgenciesTopics() {
@@ -421,8 +477,12 @@ public class AgencyService {
     }
   }
 
+  /**
+   * The white-spot fallback only stands in for a topic search when it serves that topic itself;
+   * otherwise registration would route the asker to a centre that does not offer the topic.
+   */
   private void addWhiteSpotAgency(ExtendedConsultingTypeResponseDTO consultingTypeSettings,
-      List<FullAgencyResponseDTO> agencyResponseDTOs,
+      Optional<Integer> topicId, List<FullAgencyResponseDTO> agencyResponseDTOs,
       Function<Agency, RestrictedTenantDTO> ownTenant, Supplier<RestrictedTenantDTO> mainTenant) {
 
     var whiteSpot = consultingTypeSettings.getWhiteSpot();
@@ -432,6 +492,7 @@ public class AgencyService {
         getAgencyRepositoryForSearch().findByIdAndDeleteDateNull(
             Long.valueOf(whiteSpot.getWhiteSpotAgencyId()))
             .filter(agency -> !agency.isOffline() && !isTenantInactive(agency, ownTenant))
+            .filter(agency -> topicId.isEmpty() || carriesTopic(agency, topicId.get()))
             .ifPresent(agency -> agencyResponseDTOs.add(
                 convertToFullAgencyResponseDTO(agency, ownTenant, mainTenant)));
       } catch (NumberFormatException nfEx) {
@@ -439,6 +500,12 @@ public class AgencyService {
             "Invalid white spot agency id");
       }
     }
+  }
+
+  private static boolean carriesTopic(Agency agency, int topicId) {
+    return agency.getAgencyTopics() != null && agency.getAgencyTopics().stream()
+        .anyMatch(agencyTopic -> agencyTopic.getTopicId() != null
+            && agencyTopic.getTopicId() == topicId);
   }
 
   private List<Agency> operationalAgencies(
