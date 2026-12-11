@@ -10,11 +10,13 @@ RUN rm -f /usr/bin/pebble
 # curl/libcurl4t64 8.18.0-1ubuntu2.8 and libbrotli1 1.2.0-3ubuntu0.1
 # (CVE-2026-111497). apt/libapt-pkg7.0 still need the fix for CVE-2026-109518
 # (Ubuntu USN-8996-1). Disable APT retries during the upgrade because the old
-# APT is vulnerable when it retries downloads. glibc (libc6, libc-bin)
-# 2.43-2ubuntu2.8 fixes CVE-2026-136270; even the newest Temurin 21 base ships
-# 2.43-2ubuntu2.7.
+# APT is vulnerable when it retries downloads. The glibc packages need the fix
+# for CVE-2026-136270 (2.43-2ubuntu2.8), same gate failure as
+# ORISO-UserService#1894 and ORISO-TenantService#434.
 RUN apt-get -o Acquire::Retries=0 update \
-    && apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade apt libapt-pkg7.0 libc6 libc-bin \
+    && apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade apt libapt-pkg7.0 \
+       libc6 libc-bin libc-gconv-modules-extra locales \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.43-2ubuntu2.8 \
     && rm -rf /var/lib/apt/lists/*
 COPY ./target/AgencyService.jar app.jar
 ENTRYPOINT ["java","-Djava.security.egd=file:/dev/./urandom","-Dtomcat.util.http.parser.HttpParser.requestTargetAllow=|{}","-XX:MaxRAMPercentage=75","-jar","/app.jar"]
