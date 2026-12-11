@@ -7,6 +7,7 @@ import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminFullResp
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminSearchService;
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySearchFilter;
 import de.caritas.cob.agencyservice.api.admin.service.agencypostcoderange.AgencyPostcodeRangeAdminService;
+import de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeFilter;
 import de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeQueryService;
 import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeListDTO;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdAllocationService;
@@ -173,16 +174,25 @@ public class AgencyAdminController implements AgencyadminApi {
    * Authority and scope mirror {@link #searchAgencies}: {@code AUTHORIZATION_SEARCH_AGENCIES} in
    * the security config, and the search's tenant and restricted-admin predicate in the query.
    *
+   * <p>Every filter only narrows that scope; the filter rules are those of the UserService admin
+   * logs, see {@link AgencyCaseSharingChangeFilter} (ORISO-Admin#1368).
+   *
    * @param agencyId only changes of this agency (optional)
+   * @param tenantId only changes of this tenant (optional)
+   * @param from Von: ISO date (Europe/Berlin day) or ISO instant with offset (optional)
+   * @param to Bis: ISO date (whole day, inclusive) or ISO instant, inclusive to the second
+   * @param type sources, repeatable and/or comma-separated, case-insensitive (optional)
    * @param page 0-based page
    * @param perPage entries per page, at most 100
    * @return one page of changes
    */
   @Override
   public ResponseEntity<AgencyCaseSharingChangeListDTO> getAgencyCaseSharingChanges(
-      Long agencyId, Integer page, Integer perPage) {
+      Long agencyId, Long tenantId, String from, String to, List<String> type, Integer page,
+      Integer perPage) {
+    var filter = AgencyCaseSharingChangeFilter.of(from, to, tenantId, agencyId, type);
     return ResponseEntity.ok(
-        agencyCaseSharingChangeQueryService.findChanges(agencyId, page, perPage));
+        agencyCaseSharingChangeQueryService.findChanges(filter, page, perPage));
   }
 
   private static void logCompletedSearch() {

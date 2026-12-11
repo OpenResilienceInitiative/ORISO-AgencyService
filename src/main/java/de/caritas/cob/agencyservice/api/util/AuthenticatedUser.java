@@ -34,6 +34,16 @@ public class AuthenticatedUser {
 
   private Long tenantId;
 
+  /**
+   * The person's display name from the Keycloak profile claims, for audit logs (ORISO-Admin#1368).
+   * Null for technical principals and whenever no name is known; never the login or an e-mail
+   * address, see {@link ActorDisplayName}.
+   */
+  private String displayName;
+
+  /** True for technical and task service identities, i.e. not a person (ORISO-Admin#1368). */
+  private boolean serviceAccount;
+
   @JsonIgnore
   public boolean isRestrictedAgencyAdmin() {
     return nonNull(roles) && roles.contains(Authority.RESTRICTED_AGENCY_ADMIN.getRoleName());

@@ -22,6 +22,11 @@ public class TechnicalServiceIdentity {
   }
 
   /** Identity claims remain stable for an already authenticated request, including across expiry. */
+  /** Whether this user id is the configured technical service subject (ORISO-Admin#1368). */
+  public boolean isSubject(String userId) {
+    return !subject.isBlank() && subject.equals(userId);
+  }
+
   public boolean allows(Jwt jwt) {
     if (clientId.isBlank() || subject.isBlank()
         || !clientId.equals(jwt.getClaims().get("azp"))

@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChange;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
@@ -51,6 +52,7 @@ class AgencyCaseSharingChangeRecorderTest {
   void actor() {
     lenient().when(authenticatedUser.getUserId()).thenReturn("user-1");
     lenient().when(authenticatedUser.getUsername()).thenReturn("tenant-admin");
+    lenient().when(authenticatedUser.getDisplayName()).thenReturn("Erika Musterfrau");
   }
 
   @Test
@@ -77,7 +79,9 @@ class AgencyCaseSharingChangeRecorderTest {
     assertThat(row.getNewModel()).isEqualTo("TEAM_COUNSELLING");
     assertThat(row.getSource()).isEqualTo(AGENCY_SETTINGS);
     assertThat(row.getChangedByUserId()).isEqualTo("user-1");
-    assertThat(row.getChangedByName()).isEqualTo("tenant-admin");
+    // ORISO-Admin#1368: the display name, never the login.
+    assertThat(row.getChangedByDisplayName()).isEqualTo("Erika Musterfrau");
+    assertThat(row.getChangedByName()).isNull();
     assertThat(row.getChangedAt()).isAfter(before);
   }
 
@@ -171,7 +175,8 @@ class AgencyCaseSharingChangeRecorderTest {
   void rowWithoutActor_When_NoAuthenticatedRequest() {
     when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
     when(authenticatedUser.getUserId()).thenThrow(new IllegalStateException("no request scope"));
-    when(authenticatedUser.getUsername()).thenThrow(new IllegalStateException("no request scope"));
+    when(authenticatedUser.getDisplayName())
+        .thenThrow(new IllegalStateException("no request scope"));
 
     recorder.recordIfEffectiveModelChanged(
         AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, NONE, false, AGENCY_SETTINGS);
@@ -179,6 +184,52 @@ class AgencyCaseSharingChangeRecorderTest {
     var row = savedRow();
     assertThat(row.getChangedByUserId()).isNull();
     assertThat(row.getChangedByName()).isNull();
+    assertThat(row.getChangedByDisplayName()).isNull();
+    // No request: a background job, i.e. the system.
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.SYSTEM);
+  }
+
+  @Test
+  void systemKind_When_ATechnicalOrTaskAccountActs() {
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
+    when(authenticatedUser.isServiceAccount()).thenReturn(true);
+    when(authenticatedUser.getUserId()).thenReturn("technical-subject");
+    when(authenticatedUser.getDisplayName()).thenReturn(null);
+
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+
+    var row = savedRow();
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.SYSTEM);
+    assertThat(row.getChangedByUserId()).isEqualTo("technical-subject");
+    assertThat(row.getChangedByDisplayName()).isNull();
+  }
+
+  @Test
+  void unknownKind_When_AHumanTokenCarriesNoUserId() {
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
+    when(authenticatedUser.getUserId()).thenReturn(" ");
+
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+
+    var row = savedRow();
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.UNKNOWN);
+    assertThat(row.getChangedByUserId()).isNull();
+  }
+
+  @Test
+  void rowWithoutDisplayName_When_TheActorHasNoName_NeverTheLogin() {
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
+    when(authenticatedUser.getDisplayName()).thenReturn(null);
+
+    recorder.recordIfEffectiveModelChanged(
+        AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, NONE, false, AGENCY_SETTINGS);
+
+    var row = savedRow();
+    assertThat(row.getChangedByUserId()).isEqualTo("user-1");
+    assertThat(row.getChangedByDisplayName()).isNull();
+    assertThat(row.getChangedByName()).isNull();
+    // A person without a name is still a person, not the system.
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.PERSON);
   }
 
   @Test
@@ -194,7 +245,8 @@ class AgencyCaseSharingChangeRecorderTest {
     assertThat(row.getPreviousModel()).isNull();
     assertThat(row.getNewModel()).isEqualTo("TEAM_COUNSELLING");
     assertThat(row.getSource()).isEqualTo(AGENCY_CREATED);
-    assertThat(row.getChangedByName()).isEqualTo("tenant-admin");
+    assertThat(row.getChangedByDisplayName()).isEqualTo("Erika Musterfrau");
+    assertThat(row.getChangedByName()).isNull();
   }
 
   @Test
