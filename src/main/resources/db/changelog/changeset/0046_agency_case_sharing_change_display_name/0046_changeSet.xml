@@ -1,8 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
-  <!-- ORISO-Admin#1368: the case sharing log shows the actor's display name, never a login.
-       Existing rows keep their login in changed_by_name (not read any more) and get no display
-       name, so no existing data is rewritten. Additive and nullable; rollback drops the column. -->
+  <!-- ORISO-Admin#1368: the case sharing log shows the actor's display name, never a login, and
+       says whether a person or the system acted. Existing rows keep their login in
+       changed_by_name (not served any more) and get neither a display name nor a kind, so no
+       existing data is rewritten. Additive and nullable; each rollback drops its column.
+       MariaDB DDL commits implicitly, so each column is its own changeset. -->
+  <!-- On MariaDB/MySQL the name column is utf8mb4 whatever the table default is, so a name can
+       never fail the insert (and with it the agency save) on a 4-byte character. -->
+  <changeSet id="addAgencyCaseSharingChangeDisplayNameUtf8mb4" author="oriso" dbms="mariadb,mysql">
+    <preConditions onFail="MARK_RAN">
+      <not><columnExists tableName="agency_case_sharing_change" columnName="changed_by_display_name"/></not>
+    </preConditions>
+    <sql>ALTER TABLE agency_case_sharing_change ADD COLUMN changed_by_display_name VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL</sql>
+    <rollback><dropColumn tableName="agency_case_sharing_change" columnName="changed_by_display_name"/></rollback>
+  </changeSet>
   <changeSet id="addAgencyCaseSharingChangeDisplayName" author="oriso">
     <preConditions onFail="MARK_RAN">
       <not><columnExists tableName="agency_case_sharing_change" columnName="changed_by_display_name"/></not>
@@ -11,5 +22,14 @@
       <column name="changed_by_display_name" type="VARCHAR(255)"/>
     </addColumn>
     <rollback><dropColumn tableName="agency_case_sharing_change" columnName="changed_by_display_name"/></rollback>
+  </changeSet>
+  <changeSet id="addAgencyCaseSharingChangeKind" author="oriso">
+    <preConditions onFail="MARK_RAN">
+      <not><columnExists tableName="agency_case_sharing_change" columnName="changed_by_kind"/></not>
+    </preConditions>
+    <addColumn tableName="agency_case_sharing_change">
+      <column name="changed_by_kind" type="VARCHAR(16)"/>
+    </addColumn>
+    <rollback><dropColumn tableName="agency_case_sharing_change" columnName="changed_by_kind"/></rollback>
   </changeSet>
 </databaseChangeLog>

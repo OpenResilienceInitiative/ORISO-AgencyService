@@ -10,8 +10,6 @@ import de.caritas.cob.agencyservice.api.admin.service.agencypostcoderange.Agency
 import de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeFilter;
 import de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeQueryService;
 import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeListDTO;
-import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeType;
-import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdAllocationService;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdStepDirection;
 import de.caritas.cob.agencyservice.api.admin.service.department.DepartmentDetailsService;
@@ -71,7 +69,6 @@ import de.caritas.cob.agencyservice.generated.api.admin.controller.AgencyadminAp
 import io.opentelemetry.api.trace.Span;
 import io.swagger.annotations.Api;
 import java.time.LocalDateTime;
-import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
@@ -177,23 +174,23 @@ public class AgencyAdminController implements AgencyadminApi {
    * Authority and scope mirror {@link #searchAgencies}: {@code AUTHORIZATION_SEARCH_AGENCIES} in
    * the security config, and the search's tenant and restricted-admin predicate in the query.
    *
-   * <p>Every filter only narrows that scope (ORISO-Admin#1368).
+   * <p>Every filter only narrows that scope; the filter rules are those of the UserService admin
+   * logs, see {@link AgencyCaseSharingChangeFilter} (ORISO-Admin#1368).
    *
    * @param agencyId only changes of this agency (optional)
    * @param tenantId only changes of this tenant (optional)
-   * @param from only changes at or after this instant (optional)
-   * @param to only changes before this instant (optional)
-   * @param type only changes of this source (optional)
+   * @param from Von: ISO date (Europe/Berlin day) or ISO instant with offset (optional)
+   * @param to Bis: ISO date (whole day, inclusive) or ISO instant, inclusive to the second
+   * @param type sources, repeatable and/or comma-separated, case-insensitive (optional)
    * @param page 0-based page
    * @param perPage entries per page, at most 100
    * @return one page of changes
    */
   @Override
   public ResponseEntity<AgencyCaseSharingChangeListDTO> getAgencyCaseSharingChanges(
-      Long agencyId, Long tenantId, OffsetDateTime from, OffsetDateTime to,
-      AgencyCaseSharingChangeType type, Integer page, Integer perPage) {
-    var filter = new AgencyCaseSharingChangeFilter(agencyId, tenantId, from, to,
-        type == null ? null : AgencyCaseSharingChangeSource.valueOf(type.getValue()));
+      Long agencyId, Long tenantId, String from, String to, List<String> type, Integer page,
+      Integer perPage) {
+    var filter = AgencyCaseSharingChangeFilter.of(from, to, tenantId, agencyId, type);
     return ResponseEntity.ok(
         agencyCaseSharingChangeQueryService.findChanges(filter, page, perPage));
   }

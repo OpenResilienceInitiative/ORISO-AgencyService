@@ -15,6 +15,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChange;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
@@ -184,6 +185,35 @@ class AgencyCaseSharingChangeRecorderTest {
     assertThat(row.getChangedByUserId()).isNull();
     assertThat(row.getChangedByName()).isNull();
     assertThat(row.getChangedByDisplayName()).isNull();
+    // No request: a background job, i.e. the system.
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.SYSTEM);
+  }
+
+  @Test
+  void systemKind_When_ATechnicalOrTaskAccountActs() {
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
+    when(authenticatedUser.isServiceAccount()).thenReturn(true);
+    when(authenticatedUser.getUserId()).thenReturn("technical-subject");
+    when(authenticatedUser.getDisplayName()).thenReturn(null);
+
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+
+    var row = savedRow();
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.SYSTEM);
+    assertThat(row.getChangedByUserId()).isEqualTo("technical-subject");
+    assertThat(row.getChangedByDisplayName()).isNull();
+  }
+
+  @Test
+  void unknownKind_When_AHumanTokenCarriesNoUserId() {
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
+    when(authenticatedUser.getUserId()).thenReturn(" ");
+
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+
+    var row = savedRow();
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.UNKNOWN);
+    assertThat(row.getChangedByUserId()).isNull();
   }
 
   @Test
@@ -198,6 +228,8 @@ class AgencyCaseSharingChangeRecorderTest {
     assertThat(row.getChangedByUserId()).isEqualTo("user-1");
     assertThat(row.getChangedByDisplayName()).isNull();
     assertThat(row.getChangedByName()).isNull();
+    // A person without a name is still a person, not the system.
+    assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.PERSON);
   }
 
   @Test

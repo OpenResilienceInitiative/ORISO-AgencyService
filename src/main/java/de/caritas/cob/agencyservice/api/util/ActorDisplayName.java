@@ -1,25 +1,42 @@
 package de.caritas.cob.agencyservice.api.util;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
  * The display name of a human actor for audit logs (ORISO-Admin#1368), read from the Keycloak
  * {@code profile} scope claims: {@code name}, else {@code given_name} + {@code family_name}.
  *
- * <p>Logs must never show a login or an e-mail address. A candidate is therefore dropped (null)
- * if it equals one of the caller's logins ({@code username}, {@code preferred_username}, {@code
- * email}, case-insensitive), contains {@code @} or the encoded {@code _at_}, or is an encoded
- * username ({@code enc.}). There is deliberately no fallback to the login: no name means null.
+ * <p>Logs must never show a login or an e-mail address. The logins are {@code username}, {@code
+ * preferred_username}, {@code email} and the e-mail's local part. A candidate (the full name, or
+ * each name part before they are joined) is dropped if it
+ *
+ * <ul>
+ *   <li>equals a login (case-insensitive),
+ *   <li>contains a login that looks like an account handle (has {@code . _ - @} or a digit; a
+ *       plain first-name login such as {@code erika} would otherwise hide every real name),
+ *   <li>contains {@code @} or the encoded {@code _at_}, or is an encoded username ({@code enc.}).
+ * </ul>
+ *
+ * <p>Normalisation: control and format characters (e.g. U+200B, U+202E) are removed, characters
+ * outside the Basic Multilingual Plane (emoji) are dropped because a utf8mb3 column cannot hold
+ * them, any run of whitespace or separators becomes one space, and the result is stripped. There
+ * is deliberately no fallback to the login: no acceptable name means null.
  */
 public final class ActorDisplayName {
 
   static final String CLAIM_NAME = "name";
   static final String CLAIM_GIVEN_NAME = "given_name";
   static final String CLAIM_FAMILY_NAME = "family_name";
+
+  private static final Pattern INVISIBLE = Pattern.compile("[\\p{Cc}\\p{Cf}]");
+  private static final Pattern SPACES = Pattern.compile("[\\p{Z}\\s]+");
+  private static final Pattern HANDLE = Pattern.compile("[._\\-@\\d]");
 
   private ActorDisplayName() {}
 
@@ -32,21 +49,32 @@ public final class ActorDisplayName {
     if (claims == null) {
       return null;
     }
-    var logins = Stream.of(username, string(claims, "username"),
-            string(claims, "preferred_username"), string(claims, "email"))
-        .filter(Objects::nonNull)
-        .map(login -> login.trim().toLowerCase(Locale.ROOT))
-        .toList();
+    var logins = logins(claims, username);
     var fullName = acceptable(normalize(string(claims, CLAIM_NAME)), logins);
     if (fullName != null) {
       return fullName;
     }
-    var joined = Stream.of(string(claims, CLAIM_GIVEN_NAME), string(claims, CLAIM_FAMILY_NAME))
-        .map(ActorDisplayName::normalize)
+    return Stream.of(string(claims, CLAIM_GIVEN_NAME), string(claims, CLAIM_FAMILY_NAME))
+        .map(part -> acceptable(normalize(part), logins))
         .filter(Objects::nonNull)
         .reduce((given, family) -> given + " " + family)
         .orElse(null);
-    return acceptable(joined, logins);
+  }
+
+  private static List<String> logins(Map<String, Object> claims, String username) {
+    var email = string(claims, "email");
+    List<String> logins = new ArrayList<>();
+    Stream.of(username, string(claims, "username"), string(claims, "preferred_username"), email)
+        .filter(Objects::nonNull)
+        .forEach(logins::add);
+    if (email != null && email.indexOf('@') > 0) {
+      logins.add(email.substring(0, email.indexOf('@')));
+    }
+    return logins.stream()
+        .map(login -> login.strip().toLowerCase(Locale.ROOT))
+        .filter(login -> !login.isEmpty())
+        .distinct()
+        .toList();
   }
 
   private static String acceptable(String candidate, List<String> logins) {
@@ -54,18 +82,30 @@ public final class ActorDisplayName {
       return null;
     }
     var lower = candidate.toLowerCase(Locale.ROOT);
-    if (lower.contains("@") || lower.contains("_at_") || lower.startsWith("enc.")
-        || logins.contains(lower)) {
+    if (lower.contains("@") || lower.contains("_at_") || lower.startsWith("enc.")) {
       return null;
+    }
+    for (var login : logins) {
+      if (lower.equals(login) || (HANDLE.matcher(login).find() && lower.contains(login))) {
+        return null;
+      }
     }
     return candidate;
   }
 
-  private static String normalize(String value) {
+  static String normalize(String value) {
     if (value == null) {
       return null;
     }
-    var cleaned = value.replaceAll("\\p{Cntrl}", " ").trim().replaceAll("\\s+", " ");
+    var bmpOnly = new StringBuilder(value.length());
+    value.codePoints()
+        .filter(Character::isBmpCodePoint)
+        .filter(codePoint -> !Character.isSurrogate((char) codePoint))
+        .forEach(bmpOnly::appendCodePoint);
+    // Whitespace controls (tab, newline) separate words; other invisible characters vanish.
+    var spaced = SPACES.matcher(bmpOnly).replaceAll(" ");
+    var visible = INVISIBLE.matcher(spaced).replaceAll("");
+    var cleaned = SPACES.matcher(visible).replaceAll(" ").strip();
     return cleaned.isEmpty() ? null : cleaned;
   }
 

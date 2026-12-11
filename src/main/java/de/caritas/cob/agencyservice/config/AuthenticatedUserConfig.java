@@ -65,11 +65,13 @@ public class AuthenticatedUserConfig {
       authenticatedUser.setUserId(authenticationToken.getToken().getSubject());
       authenticatedUser.setUsername("service:" + authenticationToken.getToken().getClaimAsString("azp"));
       authenticatedUser.setTenantId(0L);
+      authenticatedUser.setServiceAccount(true);
     } else if (technicalServiceIdentity.allows(authenticationToken.getToken())) {
       authenticatedUser.setUserId(authenticationToken.getToken().getSubject());
       // This is a service identifier, not a fallback for a missing human username.
       authenticatedUser.setUsername(authenticationToken.getToken().getClaimAsString("azp"));
       authenticatedUser.setTenantId(0L);
+      authenticatedUser.setServiceAccount(true);
     } else {
       authenticatedUser.setUserId(resolveUserId(claimMap));
       authenticatedUser.setUsername(decodeUsername(getUserAttribute(claimMap, CLAIM_NAME_USERNAME)));

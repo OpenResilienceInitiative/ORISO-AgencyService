@@ -7,7 +7,9 @@ import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeListDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode;
 import de.caritas.cob.agencyservice.api.repository.agency.Agency;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChange;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.service.TenantService;
+import de.caritas.cob.agencyservice.config.security.TechnicalServiceIdentity;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.Tuple;
@@ -52,6 +54,7 @@ public class AgencyCaseSharingChangeQueryService {
   private final @NonNull EntityManagerFactory entityManagerFactory;
   private final @NonNull AgencyAdminSearchService agencyAdminSearchService;
   private final @NonNull TenantService tenantService;
+  private final @NonNull TechnicalServiceIdentity technicalServiceIdentity;
 
   /**
    * One page of changes, newest first.
@@ -66,6 +69,10 @@ public class AgencyCaseSharingChangeQueryService {
     int pageNumber = page == null ? 0 : Math.max(0, page);
     int pageSize = perPage == null ? DEFAULT_PER_PAGE : Math.clamp(perPage, 1, MAX_PER_PAGE);
 
+    long total;
+    List<Tuple> rows = List.of();
+    // The database work ends here: the entity manager (and its connection) is closed before
+    // TenantService is called for the Träger names.
     try (EntityManager entityManager = entityManagerFactory.createEntityManager()) {
       var cb = entityManager.getCriteriaBuilder();
 
@@ -74,9 +81,8 @@ public class AgencyCaseSharingChangeQueryService {
       var countAgency = countQuery.from(Agency.class);
       countQuery.select(cb.count(countChange))
           .where(scope(cb, countChange, countAgency, effectiveFilter));
-      long total = entityManager.createQuery(countQuery).getSingleResult();
+      total = entityManager.createQuery(countQuery).getSingleResult();
 
-      List<Tuple> rows = List.of();
       if (total > (long) pageNumber * pageSize) {
         var query = cb.createTupleQuery();
         var change = query.from(AgencyCaseSharingChange.class);
@@ -89,11 +95,11 @@ public class AgencyCaseSharingChangeQueryService {
             .setMaxResults(pageSize)
             .getResultList();
       }
-      var tenantNames = tenantNames(rows);
-      List<AgencyCaseSharingChangeDTO> entries = new ArrayList<>();
-      rows.forEach(row -> entries.add(toDto(row, tenantNames)));
-      return new AgencyCaseSharingChangeListDTO().total(total).entries(entries);
     }
+    var tenantNames = tenantNames(rows);
+    List<AgencyCaseSharingChangeDTO> entries = new ArrayList<>();
+    rows.forEach(row -> entries.add(toDto(row, tenantNames)));
+    return new AgencyCaseSharingChangeListDTO().total(total).entries(entries);
   }
 
   private Predicate[] scope(CriteriaBuilder cb, Root<AgencyCaseSharingChange> change,
@@ -125,41 +131,67 @@ public class AgencyCaseSharingChangeQueryService {
       predicates.add(
           cb.greaterThanOrEqualTo(change.<LocalDateTime>get("changedAt"), filter.fromUtc()));
     }
-    if (filter.toUtc() != null) {
-      predicates.add(cb.lessThan(change.<LocalDateTime>get("changedAt"), filter.toUtc()));
+    if (filter.toUtcExclusive() != null) {
+      predicates.add(
+          cb.lessThan(change.<LocalDateTime>get("changedAt"), filter.toUtcExclusive()));
     }
-    if (filter.source() != null) {
-      predicates.add(cb.equal(change.get("source"), filter.source()));
+    if (!filter.sources().isEmpty()) {
+      predicates.add(change.get("source").in(filter.sources()));
     }
     return predicates.toArray(Predicate[]::new);
   }
 
   /**
-   * Träger names for the tenants on this page, one TenantService call per distinct tenant. Best
-   * effort: a tenant that cannot be read gets no name, the log is still served.
+   * Träger names for the tenants on this page, in one TenantService batch call. Best effort: if
+   * TenantService fails, every name is null and the log is still served.
    */
   private Map<Long, String> tenantNames(List<Tuple> rows) {
-    Map<Long, String> names = new HashMap<>();
-    rows.stream()
+    var tenantIds = rows.stream()
         .map(row -> row.get("change", AgencyCaseSharingChange.class).getTenantId())
         .filter(Objects::nonNull)
         .distinct()
-        .forEach(tenantId -> names.put(tenantId, tenantName(tenantId)));
-    return names;
-  }
-
-  private String tenantName(Long tenantId) {
+        .toList();
+    if (tenantIds.isEmpty()) {
+      return Map.of();
+    }
     try {
-      var tenant = tenantService.getRestrictedTenantDataByTenantId(tenantId);
-      return tenant == null ? null : tenant.getName();
+      Map<Long, String> names = new HashMap<>();
+      tenantService.getRestrictedTenantDataByTenantIds(tenantIds).stream()
+          .filter(tenant -> tenant != null && tenant.getId() != null && tenant.getName() != null)
+          // Only the tenants that were asked for, whatever the owner returns.
+          .filter(tenant -> tenantIds.contains(tenant.getId()))
+          .forEach(tenant -> names.put(tenant.getId(), tenant.getName()));
+      return names;
     } catch (RuntimeException e) {
-      log.warn("Tenant name of tenant {} unavailable for the case sharing log: {}", tenantId,
+      log.warn("Tenant names unavailable for the case sharing log: {}",
           e.getClass().getSimpleName());
-      return null;
+      return Map.of();
     }
   }
 
-  private static AgencyCaseSharingChangeDTO toDto(Tuple row, Map<Long, String> tenantNames) {
+  /**
+   * Who acted. New rows carry their kind. Older rows are classified from what they hold: a task
+   * account's legacy name starts with {@code service:}, the technical account is recognised by its
+   * configured subject, any other user id is a person, and a row without actor data is unknown.
+   * The legacy name is only inspected here, never served.
+   */
+  static AgencyCaseSharingChangeActorKind actorKind(
+      AgencyCaseSharingChange change, java.util.function.Predicate<String> isTechnicalSubject) {
+    if (change.getChangedByKind() != null) {
+      return change.getChangedByKind();
+    }
+    var legacyName = change.getChangedByName();
+    var userId = change.getChangedByUserId();
+    if (legacyName != null && legacyName.startsWith("service:")
+        || userId != null && isTechnicalSubject.test(userId)) {
+      return AgencyCaseSharingChangeActorKind.SYSTEM;
+    }
+    return userId == null || userId.isBlank()
+        ? AgencyCaseSharingChangeActorKind.UNKNOWN
+        : AgencyCaseSharingChangeActorKind.PERSON;
+  }
+
+  private AgencyCaseSharingChangeDTO toDto(Tuple row, Map<Long, String> tenantNames) {
     var change = row.get("change", AgencyCaseSharingChange.class);
     return new AgencyCaseSharingChangeDTO()
         .id(change.getId())
@@ -171,6 +203,8 @@ public class AgencyCaseSharingChangeQueryService {
         // ORISO-Admin#1368: only the display name. The legacy changed_by_name column holds the
         // login of rows written before display names were recorded and is never served.
         .changedBy(change.getChangedByDisplayName())
+        .changedByKind(de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeActorKind
+            .fromValue(actorKind(change, technicalServiceIdentity::isSubject).name()))
         .previousModel(modelOrNull(change.getPreviousModel()))
         .newModel(modelOrNull(change.getNewModel()))
         .source(SourceEnum.fromValue(change.getSource().name()));

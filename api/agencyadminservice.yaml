@@ -369,28 +369,38 @@ paths:
         - name: from
           in: query
           description: >-
-            Only changes saved at or after this instant (inclusive), ISO-8601 with offset, e.g.
-            2026-11-20T00:00:00+01:00 (URL-encode the plus sign as %2B). The client computes local
-            day boundaries.
+            Von. A plain ISO date (2026-11-20) is a whole calendar day in Europe/Berlin, starting
+            at its 00:00; an ISO-8601 instant with offset (2026-11-20T08:00:00Z, URL-encode a plus
+            sign as %2B) is exact and inclusive. Same rules as the UserService admin logs
+            (ORISO-Admin#1368). Years outside 1970-9999 (UTC) are rejected.
           required: false
           schema:
             type: string
-            format: date-time
+            example: "2026-11-20"
         - name: to
           in: query
           description: >-
-            Only changes saved before this instant (exclusive), ISO-8601 with offset. A window
-            with from not before to is empty.
+            Bis. A plain ISO date includes the whole day in Europe/Berlin; an ISO-8601 instant
+            with offset is inclusive to the second. A window whose from is not before its to is
+            rejected with 400.
           required: false
           schema:
             type: string
-            format: date-time
+            example: "2026-11-30"
         - name: type
           in: query
-          description: Only changes of this kind (the entry's source).
+          description: >-
+            Typ: only changes of these sources. Repeat the parameter and/or separate values with
+            commas; case-insensitive. Allowed: AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE. An
+            unknown value is rejected with 400.
           required: false
+          style: form
+          explode: true
           schema:
-            $ref: '#/components/schemas/AgencyCaseSharingChangeType'
+            type: array
+            items:
+              type: string
+              example: AGENCY_SETTINGS
         - name: page
           in: query
           description: Page number, 0 = first page
@@ -416,7 +426,9 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgencyCaseSharingChangeListDTO'
         400:
-          description: BAD REQUEST - invalid page, perPage, from, to or type
+          description: >-
+            BAD REQUEST - invalid page or perPage; unreadable or out-of-range from/to; from not
+            before to; unknown type
         401:
           description: UNAUTHORIZED - no/invalid role/authorization
         403:
@@ -3553,7 +3565,7 @@ components:
       type: object
       description: >-
         One change of a counselling centre's effective case sharing model (ORISO-Admin#2494).
-      required: [id, agencyId, changedAt, newModel, source]
+      required: [id, agencyId, changedAt, changedByKind, newModel, source]
       properties:
         id:
           type: integer
@@ -3585,6 +3597,8 @@ components:
             Display name of the person who saved the change; never a login or e-mail address.
             Null if unknown, for changes saved before display names were recorded, and for
             technical accounts (ORISO-Admin#1368)
+        changedByKind:
+          $ref: '#/components/schemas/AgencyCaseSharingChangeActorKind'
         previousModel:
           allOf:
             - $ref: '#/components/schemas/AgencyCaseSharingMode'
@@ -3600,12 +3614,13 @@ components:
             changed; AGENCY_TYPE = the centre's team agency flag was changed
           enum: [AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE]
 
-    AgencyCaseSharingChangeType:
+    AgencyCaseSharingChangeActorKind:
       type: string
       description: >-
-        Filter for the source of a case sharing change; same values as
-        AgencyCaseSharingChangeDTO.source (ORISO-Admin#1368)
-      enum: [AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE]
+        Who saved a case sharing change (ORISO-Admin#1368). PERSON = a human admin (changedBy may
+        still be null if no name is known); SYSTEM = a technical or task account, or a background
+        job; UNKNOWN = not known, e.g. an older entry without actor data
+      enum: [PERSON, SYSTEM, UNKNOWN]
 
 
   securitySchemes:

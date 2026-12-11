@@ -225,6 +225,8 @@ public class AuthenticatedUserConfigTest {
     assertThat(principal.isTechnicalUser()).isFalse();
     assertThat(principal.isAgencyAdmin()).isFalse();
     assertThat(principal.getRoles()).isEmpty();
+    assertThat(principal.isServiceAccount()).isTrue();
+    assertThat(principal.getDisplayName()).isNull();
   }
 
 
@@ -282,7 +284,16 @@ public class AuthenticatedUserConfigTest {
         .claim("resource_access", Map.of())
         .claim("realm_access", Map.of("roles", List.of("technical"))).build());
 
-    assertThat(config.getAuthenticatedUser().getDisplayName()).isNull();
+    var principal = config.getAuthenticatedUser();
+    assertThat(principal.getDisplayName()).isNull();
+    assertThat(principal.isServiceAccount()).isTrue();
+  }
+
+  @Test
+  public void humanPrincipal_Should_NotBeAServiceAccount() {
+    givenRequestWith(human().claim("name", "Erika Musterfrau").build());
+
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().isServiceAccount()).isFalse();
   }
 
   private static Jwt.Builder human() {

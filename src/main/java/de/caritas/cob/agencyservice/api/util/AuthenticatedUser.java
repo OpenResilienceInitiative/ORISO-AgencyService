@@ -41,6 +41,9 @@ public class AuthenticatedUser {
    */
   private String displayName;
 
+  /** True for technical and task service identities, i.e. not a person (ORISO-Admin#1368). */
+  private boolean serviceAccount;
+
   @JsonIgnore
   public boolean isRestrictedAgencyAdmin() {
     return nonNull(roles) && roles.contains(Authority.RESTRICTED_AGENCY_ADMIN.getRoleName());

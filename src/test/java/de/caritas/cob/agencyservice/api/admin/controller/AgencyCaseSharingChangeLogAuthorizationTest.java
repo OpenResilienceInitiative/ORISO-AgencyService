@@ -2,7 +2,9 @@ package de.caritas.cob.agencyservice.api.admin.controller;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -230,8 +232,8 @@ class AgencyCaseSharingChangeLogAuthorizationTest {
   void legacyRowsWithALogin_Should_NeverExposeTheLogin() throws Exception {
     jdbcTemplate.update("DELETE FROM AGENCY_CASE_SHARING_CHANGE");
     insertRaw(9001, 1, "2026-11-20 10:00:00", "id-legacy", "legacy.admin@example.org", null,
-        null, "CASE_HANDOVER", "AGENCY_SETTINGS");
-    insertRaw(9002, 1, "2026-11-20 11:00:00", "id-legacy2", "legacy_admin", null,
+        null, null, "CASE_HANDOVER", "AGENCY_SETTINGS");
+    insertRaw(9002, 1, "2026-11-20 11:00:00", "id-legacy2", "legacy_admin", null, null,
         "CASE_HANDOVER", "NONE", "AGENCY_SETTINGS");
     tokenFor(1L, "tenant-admin");
 
@@ -246,51 +248,85 @@ class AgencyCaseSharingChangeLogAuthorizationTest {
 
   @Test
   void rows_Should_CarryTheDisplayNameAndTheTraegerName() throws Exception {
-    when(tenantService.getRestrictedTenantDataByTenantId(1L))
-        .thenReturn(new RestrictedTenantDTO().id(1L).name("Caritas Köln"));
+    when(tenantService.getRestrictedTenantDataByTenantIds(any()))
+        .thenReturn(List.of(new RestrictedTenantDTO().id(1L).name("Caritas Köln"),
+            new RestrictedTenantDTO().id(2L).name("Foreign Träger")));
     tokenFor(1L, "tenant-admin");
 
     mvc.perform(get(PATH).header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("entries[1].changedBy").value("admin-b"))
+        .andExpect(jsonPath("entries[1].changedByKind").value("PERSON"))
         .andExpect(jsonPath("entries[1].agencyName").value("Zebrafink Süd"))
         .andExpect(jsonPath("entries[1].tenantId").value(1))
         .andExpect(jsonPath("entries[1].tenantName").value("Caritas Köln"))
+        .andExpect(content().string(not(containsString("Foreign Träger"))))
         .andExpect(content().string(not(containsString("@example.org"))));
-    // One lookup per Träger on the page, not per row.
-    verify(tenantService, times(1)).getRestrictedTenantDataByTenantId(1L);
+    // One batch call for the whole page, only with the tenants on it.
+    verify(tenantService, times(1)).getRestrictedTenantDataByTenantIds(List.of(1L));
+    verify(tenantService, never()).getRestrictedTenantDataByTenantId(any());
   }
 
   @Test
   void tenantName_Should_BeNull_When_TenantServiceFails() throws Exception {
-    when(tenantService.getRestrictedTenantDataByTenantId(1L))
+    when(tenantService.getRestrictedTenantDataByTenantIds(any()))
         .thenThrow(new RestClientException("TenantService down"));
     tokenFor(1L, "tenant-admin");
 
     mvc.perform(get(PATH).header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("total").value(3))
-        .andExpect(content().string(containsString("\"tenantName\":null")));
+        .andExpect(content().string(containsString("\"tenantName\":null")))
+        .andExpect(content().string(not(containsString("\"tenantName\":\""))));
   }
 
   @Test
-  void dateWindow_Should_IncludeFromAndExcludeTo() throws Exception {
+  void changedByKind_Should_TellPersonSystemAndUnknownApart() throws Exception {
+    jdbcTemplate.update("DELETE FROM AGENCY_CASE_SHARING_CHANGE");
+    // Legacy rows (no stored kind): a human id, a task account, nothing at all.
+    insertRaw(9001, 1, "2026-11-20 10:00:00", "id-legacy", "legacy.admin", null, null, null,
+        "NONE", "AGENCY_CREATED");
+    insertRaw(9001, 1, "2026-11-20 11:00:00", "wizard-subject", "service:backend-config-wizard",
+        null, null, "NONE", "CASE_HANDOVER", "AGENCY_SETTINGS");
+    insertRaw(9001, 1, "2026-11-20 12:00:00", null, null, null, null, "CASE_HANDOVER", "NONE",
+        "AGENCY_SETTINGS");
+    // New rows carry their kind.
+    insertRaw(9002, 1, "2026-11-20 13:00:00", "technical-subject", null, null, "SYSTEM", null,
+        "NONE", "AGENCY_CREATED");
+    insertRaw(9002, 1, "2026-11-20 14:00:00", "id-erika", null, null, "PERSON", "NONE",
+        "CASE_HANDOVER", "AGENCY_SETTINGS");
+    tokenFor(1L, "tenant-admin");
+
+    mvc.perform(get(PATH).header("Authorization", "Bearer token"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("total").value(5))
+        .andExpect(jsonPath("entries[0].changedByKind").value("PERSON"))
+        .andExpect(jsonPath("entries[1].changedByKind").value("SYSTEM"))
+        .andExpect(jsonPath("entries[2].changedByKind").value("UNKNOWN"))
+        .andExpect(jsonPath("entries[3].changedByKind").value("SYSTEM"))
+        .andExpect(jsonPath("entries[4].changedByKind").value("PERSON"))
+        .andExpect(content().string(not(containsString("service:"))))
+        .andExpect(content().string(not(containsString("legacy.admin"))));
+  }
+
+  @Test
+  void instantWindow_Should_IncludeBothEndsToTheSecond() throws Exception {
     tokenFor(1L, "tenant-admin");
 
     mvc.perform(get(PATH).param("from", "2026-11-20T10:30:00Z")
-            .param("to", "2026-11-20T13:00:00Z").header("Authorization", "Bearer token"))
+            .param("to", "2026-11-20T12:59:59Z").header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("total").value(1))
         .andExpect(jsonPath("entries[0].changedAt").value("2026-11-20T11:00:00Z"));
 
     mvc.perform(get(PATH).param("from", "2026-11-20T11:00:00Z")
-            .header("Authorization", "Bearer token"))
+            .param("to", "2026-11-20T13:00:00Z").header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("total").value(2));
   }
 
   @Test
-  void dateWindow_Should_HonourTheOffset() throws Exception {
+  void instantWindow_Should_HonourTheOffset() throws Exception {
     tokenFor(1L, "tenant-admin");
 
     // 12:30+01:00 is 11:30 UTC: only the 13:00 UTC row is later.
@@ -302,32 +338,60 @@ class AgencyCaseSharingChangeLogAuthorizationTest {
   }
 
   @Test
-  void dateWindow_Should_BeEmpty_When_FromIsNotBeforeTo() throws Exception {
+  void plainDates_Should_BeWholeBerlinDays() throws Exception {
+    insert(9001, 1, "2026-11-19 22:59:59", "late-admin", "NONE", "CASE_HANDOVER",
+        "AGENCY_SETTINGS");
+    insert(9001, 1, "2026-11-20 23:00:00", "next-day-admin", "NONE", "CASE_HANDOVER",
+        "AGENCY_SETTINGS");
     tokenFor(1L, "tenant-admin");
 
-    mvc.perform(get(PATH).param("from", "2026-11-21T00:00:00Z")
-            .param("to", "2026-11-20T00:00:00Z").header("Authorization", "Bearer token"))
+    // 2026-11-20 in Berlin is 2026-11-19T23:00Z up to, not including, 2026-11-20T23:00Z.
+    mvc.perform(get(PATH).param("from", "2026-11-20").param("to", "2026-11-20")
+            .header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("total").value(0));
+        .andExpect(jsonPath("total").value(3))
+        .andExpect(content().string(not(containsString("late-admin"))))
+        .andExpect(content().string(not(containsString("next-day-admin"))));
   }
 
   @Test
-  void malformedDate_Should_BeRejected() throws Exception {
+  void invertedWindow_Should_BeRejected() throws Exception {
     tokenFor(1L, "tenant-admin");
 
-    mvc.perform(get(PATH).param("from", "yesterday").header("Authorization", "Bearer token"))
+    mvc.perform(get(PATH).param("from", "2026-11-21").param("to", "2026-11-20")
+            .header("Authorization", "Bearer token"))
         .andExpect(status().isBadRequest());
+  }
+
+  @Test
+  void malformedOrOutOfRangeDate_Should_BeRejected() throws Exception {
+    tokenFor(1L, "tenant-admin");
+
+    for (var value : List.of("yesterday", "0001-01-01", "+999999999-12-31T23:59:59-18:00")) {
+      mvc.perform(get(PATH).param("from", value).header("Authorization", "Bearer token"))
+          .andExpect(status().isBadRequest());
+    }
   }
 
   @Test
   void typeFilter_Should_NarrowToThatSource() throws Exception {
     tokenFor(1L, "tenant-admin");
 
-    mvc.perform(get(PATH).param("type", "AGENCY_TYPE").header("Authorization", "Bearer token"))
+    mvc.perform(get(PATH).param("type", "agency_type").header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("total").value(1))
         .andExpect(jsonPath("entries[0].source").value("AGENCY_TYPE"))
         .andExpect(jsonPath("entries[0].agencyId").value(9001));
+
+    mvc.perform(get(PATH).param("type", "AGENCY_TYPE", "Agency_Settings")
+            .header("Authorization", "Bearer token"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("total").value(3));
+
+    mvc.perform(get(PATH).param("type", "AGENCY_CREATED,AGENCY_TYPE")
+            .header("Authorization", "Bearer token"))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("total").value(1));
   }
 
   @Test
@@ -384,7 +448,7 @@ class AgencyCaseSharingChangeLogAuthorizationTest {
         .andExpect(jsonPath("total").value(0));
 
     mvc.perform(get(PATH).param("tenantId", "1").param("type", "AGENCY_SETTINGS")
-            .param("from", "2026-11-01T00:00:00Z").param("to", "2026-12-01T00:00:00Z")
+            .param("from", "2026-11-01").param("to", "2026-11-30")
             .header("Authorization", "Bearer token"))
         .andExpect(status().isOk())
         .andExpect(jsonPath("total").value(1))
@@ -398,17 +462,19 @@ class AgencyCaseSharingChangeLogAuthorizationTest {
   private void insert(long agencyId, long tenantId, String changedAt, String by, String previous,
       String next, String source) {
     insertRaw(agencyId, tenantId, changedAt, by == null ? null : "id-" + by,
-        by == null ? null : by + "@example.org", by, previous, next, source);
+        by == null ? null : by + "@example.org", by, by == null ? null : "PERSON", previous, next,
+        source);
   }
 
   private void insertRaw(long agencyId, long tenantId, String changedAt, String userId,
-      String login, String displayName, String previous, String next, String source) {
+      String login, String displayName, String kind, String previous, String next,
+      String source) {
     jdbcTemplate.update(
         "INSERT INTO AGENCY_CASE_SHARING_CHANGE (AGENCY_ID, TENANT_ID, CHANGED_AT, "
-            + "CHANGED_BY_USER_ID, CHANGED_BY_NAME, CHANGED_BY_DISPLAY_NAME, PREVIOUS_MODEL, "
-            + "NEW_MODEL, SOURCE) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            + "CHANGED_BY_USER_ID, CHANGED_BY_NAME, CHANGED_BY_DISPLAY_NAME, CHANGED_BY_KIND, "
+            + "PREVIOUS_MODEL, NEW_MODEL, SOURCE) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         agencyId, tenantId, java.sql.Timestamp.valueOf(changedAt), userId, login, displayName,
-        previous, next, source);
+        kind, previous, next, source);
   }
 
   private void tokenFor(long tenantId, String... roles) {

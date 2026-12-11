@@ -4,6 +4,7 @@ import de.caritas.cob.agencyservice.api.converter.AgencyCaseSharingResolver;
 import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode;
 import de.caritas.cob.agencyservice.api.model.Settings;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChange;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource;
 import de.caritas.cob.agencyservice.api.service.TenantService;
@@ -40,6 +41,11 @@ import org.springframework.stereotype.Service;
  *       only {@code teamAgency} resolves to the same model before and after, so it is not
  *       recorded. A warning is logged in both cases, and the save of the centre never fails
  *       because of this log.
+ *   <li><b>Actor (ORISO-Admin#1368):</b> the display name ({@link
+ *       de.caritas.cob.agencyservice.api.util.ActorDisplayName}, never the login) and whether a
+ *       person or the system acted. The row stays atomic with the change it records, so the name
+ *       is sanitised before the insert: characters a utf8mb3 column cannot hold are dropped
+ *       instead of letting the insert roll back the agency save.
  * </ul>
  */
 @Service
@@ -109,6 +115,7 @@ public class AgencyCaseSharingChangeRecorder {
             .tenantId(tenantId)
             .changedAt(LocalDateTime.now(ZoneOffset.UTC))
             .changedByUserId(truncate(actorUserId(), USER_ID_MAX_LENGTH))
+            .changedByKind(actorKind())
             // ORISO-Admin#1368: the display name only; the login is no longer stored.
             .changedByDisplayName(truncate(actorDisplayName(), NAME_MAX_LENGTH))
             .previousModel(previous)
@@ -152,6 +159,25 @@ public class AgencyCaseSharingChangeRecorder {
     } catch (RuntimeException e) {
       // No request scope (e.g. a background job): the actor is unknown, the row is still written.
       return null;
+    }
+  }
+
+  /**
+   * PERSON for a human admin (even without a display name), SYSTEM for technical and task accounts
+   * and for work outside a request, UNKNOWN for a human token without a user id.
+   */
+  private AgencyCaseSharingChangeActorKind actorKind() {
+    try {
+      if (authenticatedUser.isServiceAccount()) {
+        return AgencyCaseSharingChangeActorKind.SYSTEM;
+      }
+      var userId = authenticatedUser.getUserId();
+      return userId == null || userId.isBlank()
+          ? AgencyCaseSharingChangeActorKind.UNKNOWN
+          : AgencyCaseSharingChangeActorKind.PERSON;
+    } catch (RuntimeException e) {
+      // No request scope: a background job.
+      return AgencyCaseSharingChangeActorKind.SYSTEM;
     }
   }
 
