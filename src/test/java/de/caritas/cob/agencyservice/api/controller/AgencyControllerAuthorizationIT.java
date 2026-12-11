@@ -1,5 +1,6 @@
 package de.caritas.cob.agencyservice.api.controller;
 
+import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS;
 import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_LIST_OF_AGENCIES_TOPICS;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -64,6 +65,23 @@ public class AgencyControllerAuthorizationIT {
         .andExpect(status().isUnauthorized());
 
     verifyNoInteractions(this.agencyService);
+    verifyNoInteractions(this.topicEnrichmentService);
+  }
+
+  @Test
+  public void getAvailableAgencyTopicIds_Should_BePublic_And_ReturnTheIdsWithoutEnrichment()
+      throws Exception {
+    when(agencyService.getAgenciesTopics()).thenReturn(List.of(3, 7));
+
+    // anonymous, and without the CSRF cookie/header pair: registration calls it before login
+    mvc.perform(get(PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$", org.hamcrest.Matchers.contains(3, 7)));
+
+    verify(this.agencyService, times(1)).getAgenciesTopics();
+    // not taken for /agencies/{agencyIds}
+    verify(this.agencyService, org.mockito.Mockito.never())
+        .getAgencies(org.mockito.ArgumentMatchers.anyList());
     verifyNoInteractions(this.topicEnrichmentService);
   }
 

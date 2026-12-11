@@ -137,6 +137,24 @@ paths:
           description: FORBIDDEN - no/invalid CSRF token
         500:
           description: INTERNAL SERVER ERROR - server encountered unexpected condition
+  /agencies/topics/available:
+    get:
+      tags:
+        - agency-controller
+      summary: 'Returns the ids of the topics that at least one active agency offers, for the
+        topic choice in registration. Topics are always on (ORISO-Frontend#2926). [Authorization: none]'
+      operationId: getAvailableAgencyTopicIds
+      responses:
+        200:
+          description: OK - successful operation; an empty array when no topic is available
+          content:
+            'application/json':
+              schema:
+                type: array
+                items:
+                  type: integer
+        500:
+          description: INTERNAL SERVER ERROR - server encountered unexpected condition
   /agencies/{agencyIds}:
     get:
       tags:

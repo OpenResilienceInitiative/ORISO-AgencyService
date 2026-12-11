@@ -58,7 +58,6 @@ import org.springframework.transaction.annotation.Transactional;
     properties = {
       "spring.profiles.active=testing",
       "multitenancy.enabled=true",
-      "feature.topics.enabled=true",
       "feature.appointment.enabled=false"
     })
 @Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"})

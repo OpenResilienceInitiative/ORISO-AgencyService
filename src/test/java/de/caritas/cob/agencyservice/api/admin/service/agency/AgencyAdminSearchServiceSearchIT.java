@@ -36,11 +36,10 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.jdbc.Sql;
 
 @SpringBootTest(classes = AgencyServiceApplication.class)
-// topics off: this suite covers search, pagination and sorting, not topic enrichment. With the
-// feature on, every result mapping calls the real ConsultingTypeService on :8083 (#206). The
-// sibling AgencyAdminSearchServiceIT already draws the boundary here.
-@TestPropertySource(properties = {"spring.profiles.active=testing",
-    "feature.topics.enabled=false"})
+// This suite covers search, pagination and sorting, not topic enrichment. Topics are always on
+// (ORISO-Frontend#2926), so the TopicService mock below keeps every result mapping from calling
+// the real ConsultingTypeService on :8083 (#206).
+@TestPropertySource(properties = {"spring.profiles.active=testing"})
 @AutoConfigureTestDatabase(replace = Replace.ANY)
 @DirtiesContext(classMode = ClassMode.BEFORE_CLASS)
 @Sql(scripts = "/database/AgencyDatabase.sql")
@@ -55,14 +54,13 @@ class AgencyAdminSearchServiceSearchIT {
   @MockitoBean
   AuthenticatedUser authenticatedUser;
 
-  /**
-   * TopicEnrichmentService is @ConditionalOnExpression on feature.topics.enabled, but
-   * AgencyController requires it as a @NonNull constructor argument. Turning the feature off
-   * therefore removes the bean and the whole context fails to load, so the mock has to stand in
-   * for it. Same pairing as the sibling AgencyAdminSearchServiceIT (#206).
-   */
+  /** AgencyController's topic enrichment is not under test here. */
   @MockitoBean
   private de.caritas.cob.agencyservice.api.service.TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @BeforeEach
   public void setUp() {

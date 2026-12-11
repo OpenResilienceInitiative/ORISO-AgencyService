@@ -31,8 +31,10 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySettingsService;
@@ -194,7 +196,6 @@ public class AgencyServiceTest {
   @After
   public void tearDown() {
     TenantContext.clear();
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", false);
     ReflectionTestUtils.setField(agencyService, "multitenancy", false);
   }
 
@@ -812,33 +813,32 @@ public class AgencyServiceTest {
     this.agencyService.getAgencies(-10);
   }
 
-  @Test(expected = BadRequestException.class)
-  public void getAgencies_Should_throwBadRequestException_When_TopicIdNotProvidedAndFeatureEnabled()
+  @Test
+  public void getAgencies_Should_searchWithoutTopic_When_TopicIdNotProvided()
       throws MissingConsultingTypeException {
-    // given
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", true);
+    // given: topics are always on, but the profile's "add another agency" flow has no topic
     ExtendedConsultingTypeResponseDTO dto = new ExtendedConsultingTypeResponseDTO().registration(
         new RegistrationDTO().minPostcodeSize(5));
     when(consultingTypeManager.getConsultingTypeSettings(1)).thenReturn(dto);
-    RestrictedTenantDTO restrictedTenantDTO = new RestrictedTenantDTO().settings(
-        new Settings().topicsInRegistrationEnabled(true));
-    when(tenantService.getRestrictedTenantDataForSingleTenant()).thenReturn(restrictedTenantDTO);
 
     // when
     this.agencyService.getAgencies(Optional.of("12123"), 1, Optional.empty());
+
+    // then
+    verify(agencyRepository).searchWithoutTopic("12123", 5, 1, AGE, GENDER, COUNSELLING_RELATION,
+        TENANT_ID);
+    verify(agencyRepository, never()).searchWithTopic(any(), anyInt(), any(), anyInt(), any(),
+        any(), any(), any());
+    verifyNoInteractions(tenantService);
   }
 
   @Test
-  public void getAgencies_Should_searchByTopicId_When_TopicIdProvidedAndFeatureEnabled()
+  public void getAgencies_Should_searchByTopicId_When_TopicIdProvided_WithoutAnyTenantSetting()
       throws MissingConsultingTypeException {
     // given
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", true);
     ExtendedConsultingTypeResponseDTO dto = new ExtendedConsultingTypeResponseDTO().registration(
         new RegistrationDTO().minPostcodeSize(5));
     when(consultingTypeManager.getConsultingTypeSettings(1)).thenReturn(dto);
-    RestrictedTenantDTO restrictedTenantDTO = new RestrictedTenantDTO().settings(
-        new Settings().topicsInRegistrationEnabled(true));
-    when(tenantService.getRestrictedTenantDataForSingleTenant()).thenReturn(restrictedTenantDTO);
 
     // when
     this.agencyService.getAgencies(Optional.of("12123"), 1, Optional.of(2));
@@ -846,6 +846,7 @@ public class AgencyServiceTest {
     // then
     verify(agencyRepository).searchWithTopic("12123", 5, 1, 2, AGE, GENDER, COUNSELLING_RELATION,
         TENANT_ID);
+    verifyNoInteractions(tenantService);
   }
 
   @Test

@@ -295,6 +295,9 @@ public class AgencyValidatorIT {
     EasyRandom easyRandom = new EasyRandom();
     UpdateAgencyDTO updateAgencyDTO = easyRandom.nextObject(UpdateAgencyDTO.class);
     updateAgencyDTO.setPostcode(VALID_POSTCODE);
+    // The generated DTO starts with topicIds = [] (EasyRandom keeps it), which would remove every
+    // topic; an active agency needs at least one (ORISO-Frontend#2926).
+    updateAgencyDTO.setTopicIds(new java.util.ArrayList<>(java.util.List.of(1L)));
     return updateAgencyDTO;
   }
 

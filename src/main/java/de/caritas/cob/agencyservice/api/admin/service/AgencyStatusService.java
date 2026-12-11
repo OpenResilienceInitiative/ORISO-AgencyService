@@ -27,7 +27,7 @@ public class AgencyStatusService {
   @Transactional(readOnly = true)
   public AgencyStatusResponseDTO getStatus(Long agencyId) {
     var agency = agencyRepository.findById(agencyId).orElseThrow(NotFoundException::new);
-    agencyValidator.validate(agencyId, new UpdateAgencyDTO());
+    agencyValidator.validate(agencyId, statusOnly());
     return availabilityService.getAvailability(agency);
   }
 
@@ -37,7 +37,7 @@ public class AgencyStatusService {
     boolean offline = !active;
     boolean changed = agency.isOffline() != offline;
     // Check the existing tenant/assignment permissions before consulting availability authorities.
-    agencyValidator.validate(agencyId, new UpdateAgencyDTO());
+    agencyValidator.validate(agencyId, statusOnly());
     Boolean tenantActive = availabilityService.getAvailability(agency).getTenantActive();
     if (active) {
       if (agency.getDeleteDate() != null) {
@@ -51,7 +51,7 @@ public class AgencyStatusService {
       }
     }
     if (changed && active) {
-      agencyValidator.validate(agencyId, new UpdateAgencyDTO().offline(false));
+      agencyValidator.validate(agencyId, statusOnly().offline(false));
     }
     if (changed) {
       if (agencyRepository.updateOfflineStatus(agencyId, offline,
@@ -64,4 +64,12 @@ public class AgencyStatusService {
     return AgencyAvailabilityService.snapshot(agency, tenantActive);
   }
 
+  /**
+   * A status command never changes topics. The generated DTO defaults {@code topicIds} to an
+   * empty list, which the validators would read as "remove every topic"; {@code null} makes them
+   * check the stored topics instead.
+   */
+  private static UpdateAgencyDTO statusOnly() {
+    return new UpdateAgencyDTO().topicIds(null);
+  }
 }

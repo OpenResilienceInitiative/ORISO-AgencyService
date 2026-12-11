@@ -1,6 +1,7 @@
 package de.caritas.cob.agencyservice.api.admin.validation.validators;
 
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_CONTAINS_NO_CONSULTANTS;
+import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_CONTAINS_NO_TOPICS;
 import static java.util.Objects.nonNull;
 import static org.apache.commons.lang3.BooleanUtils.isFalse;
 
@@ -12,9 +13,16 @@ import de.caritas.cob.agencyservice.api.exception.httpresponses.InvalidOfflineSt
 import de.caritas.cob.agencyservice.api.exception.httpresponses.InternalServerErrorException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.NotFoundException;
 import de.caritas.cob.agencyservice.api.manager.consultingtype.ConsultingTypeManager;
+import de.caritas.cob.agencyservice.api.repository.agency.Agency;
 import de.caritas.cob.agencyservice.api.repository.agency.AgencyRepository;
 import de.caritas.cob.agencyservice.api.repository.agencypostcoderange.AgencyPostcodeRangeRepository;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository;
 import de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model.ExtendedConsultingTypeResponseDTO;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +41,7 @@ public class AgencyOfflineStatusValidator implements ConcreteAgencyValidator {
   private final @NonNull AgencyPostcodeRangeRepository agencyPostCodeRangeRepository;
   private final @NonNull UserAdminService userAdminService;
   private final @NonNull ConsultingTypeManager consultingTypeManager;
+  private final @NonNull AgencyTopicRepository agencyTopicRepository;
 
   /**
    * Validates the offline status of an {@link ValidateAgencyDTO}.
@@ -47,11 +56,52 @@ public class AgencyOfflineStatusValidator implements ConcreteAgencyValidator {
       if (!isWhiteSpotAgency(validateAgencyDto) && !hasPostCodeRanges(validateAgencyDto)) {
         throw new InvalidOfflineStatusException();
       }
-
-      if (hasNoConsultant(validateAgencyDto)) {
-        throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_CONSULTANTS);
-      }
     }
+
+    if (wouldBeOnlineWithoutTopic(validateAgencyDto)) {
+      throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_TOPICS);
+    }
+
+    if (isFalse(validateAgencyDto.getOffline()) && hasNoConsultant(validateAgencyDto)) {
+      throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_CONSULTANTS);
+    }
+  }
+
+  /**
+   * Topics are always on (decision of 11 Dec 2026, ORISO-Frontend#2926): an agency may only go
+   * online with at least one topic, and an online agency may not lose its last topic. The topic
+   * ids of the request win when it carries any, otherwise the stored ones count. Agencies that
+   * were already online without a topic stay online while their topics do not change.
+   */
+  private boolean wouldBeOnlineWithoutTopic(ValidateAgencyDTO validateAgencyDto) {
+    if (validateAgencyDto.getId() == null) {
+      return false;
+    }
+    Agency stored = agencyRepository.findById(validateAgencyDto.getId())
+        .orElseThrow(NotFoundException::new);
+    boolean online = nonNull(validateAgencyDto.getOffline())
+        ? isFalse(validateAgencyDto.getOffline()) : !stored.isOffline();
+    if (!online) {
+      return false;
+    }
+    Set<Long> storedTopicIds = storedTopicIdsOf(stored.getId());
+    List<Long> requestedTopicIds = validateAgencyDto.getTopicIds();
+    boolean activation = stored.isOffline();
+    boolean topicsChange = nonNull(requestedTopicIds)
+        && !storedTopicIds.equals(new HashSet<>(requestedTopicIds));
+    if (!activation && !topicsChange) {
+      return false;
+    }
+    return nonNull(requestedTopicIds)
+        ? requestedTopicIds.stream().noneMatch(Objects::nonNull)
+        : storedTopicIds.isEmpty();
+  }
+
+  private Set<Long> storedTopicIdsOf(Long agencyId) {
+    Set<Long> topicIds = new HashSet<>();
+    agencyTopicRepository.findAllByAgencyId(agencyId).stream()
+        .map(AgencyTopic::getTopicId).filter(Objects::nonNull).forEach(topicIds::add);
+    return topicIds;
   }
 
   private boolean isWhiteSpotAgency(ValidateAgencyDTO validateAgencyDto) {

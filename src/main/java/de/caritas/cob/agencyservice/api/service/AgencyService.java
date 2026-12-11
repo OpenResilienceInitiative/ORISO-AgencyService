@@ -90,9 +90,6 @@ public class AgencyService {
   private final @NonNull LegalTextInheritanceResolver legalTextInheritanceResolver;
 
 
-  @Value("${feature.topics.enabled}")
-  private boolean topicsFeatureEnabled;
-
   @Value("${feature.demographics.enabled}")
   private boolean demographicsFeatureEnabled;
 
@@ -314,12 +311,12 @@ public class AgencyService {
       assertAgeAndGenderAreProvided(age, gender);
     }
 
-    if (isTopicFeatureEnabledAndActivatedInRegistration()) {
-      assertTopicIdIsProvided(optionalTopicId);
+    // Topics are always on (ORISO-Frontend#2926): a search with a topic filters by it; one
+    // without (e.g. the profile's "add another agency" flow) is not refused.
+    if (optionalTopicId.isPresent()) {
       return findAgenciesWithTopic(agencySearch);
-    } else {
-      return findAgencies(agencySearch);
     }
+    return findAgencies(agencySearch);
   }
 
   private List<Agency> findAgencies(AgencySearch agencySearch) {
@@ -346,42 +343,6 @@ public class AgencyService {
         .gender(gender)
         .counsellingRelation(counsellingRelation)
         .build();
-  }
-
-  private void assertTopicIdIsProvided(Optional<Integer> topicId) {
-    if (!topicId.isPresent()) {
-      throw new BadRequestException("Topic id not provided in the search");
-    }
-  }
-
-  private boolean isTopicFeatureEnabledAndActivatedInRegistration() {
-    return topicsFeatureEnabled && isTopicFeatureActivatedInRegistration();
-  }
-
-  private boolean isTopicFeatureActivatedInRegistration() {
-    if (multitenancy) {
-      return tenantService.isTopicsInRegistrationEnabled(TenantContext.getCurrentTenant());
-    }
-    RestrictedTenantDTO restrictedTenantDTO = getRestrictedTenantData();
-    if (nonNull(restrictedTenantDTO) && nonNull(restrictedTenantDTO.getSettings())) {
-      return Boolean.TRUE.equals(
-          restrictedTenantDTO.getSettings().getTopicsInRegistrationEnabled());
-    }
-    return false;
-  }
-
-  private RestrictedTenantDTO getRestrictedTenantData() {
-    if (multitenancy) {
-      Long tenantId = TenantContext.getCurrentTenant();
-      return tenantService.getRestrictedTenantDataByTenantId(tenantId);
-    } else if (multitenancyWithSingleDomain) {
-      // In single-domain mode with multiple tenants configured,
-      // "/tenant/public/single"
-      // is no longer stable. Resolve using configured main tenant instead.
-      return tenantService.getMainTenant();
-    } else {
-      return tenantService.getRestrictedTenantDataForSingleTenant();
-    }
   }
 
   private void verifyConsultingTypeExists(int consultingTypeId)

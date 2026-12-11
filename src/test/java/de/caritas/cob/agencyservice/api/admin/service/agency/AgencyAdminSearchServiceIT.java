@@ -41,7 +41,7 @@ import java.util.stream.Collectors;
 
 @RunWith(SpringRunner.class)
 @SpringBootTest(classes = AgencyServiceApplication.class)
-@TestPropertySource(properties = {"spring.profiles.active=testing", "feature.topics.enabled=false"})
+@TestPropertySource(properties = {"spring.profiles.active=testing"})
 @AutoConfigureTestDatabase(replace = Replace.ANY)
 @Sql(scripts = "/database/AgencyDatabase.sql")
 class AgencyAdminSearchServiceIT {
@@ -61,6 +61,10 @@ class AgencyAdminSearchServiceIT {
 
   @MockitoBean
   private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @MockitoBean
   private AuthenticatedUser authenticatedUser;
@@ -246,8 +250,14 @@ class AgencyAdminSearchServiceIT {
    * from a JWT by {@code AuthenticatedUserConfig} — so the test exercises how the user id is
    * resolved from the token instead of stubbing {@code requireUserId()}.
    */
+  @Autowired
+  private AgencyTopicEnrichmentService agencyTopicEnrichmentService;
+
   private AgencyAdminSearchService searchServiceFor(AuthenticatedUser tokenUser) {
-    return new AgencyAdminSearchService(entityManagerFactory, tokenUser, userAdminService);
+    var service = new AgencyAdminSearchService(entityManagerFactory, tokenUser, userAdminService);
+    org.springframework.test.util.ReflectionTestUtils.setField(service,
+        "agencyTopicEnrichmentService", agencyTopicEnrichmentService);
+    return service;
   }
 
   @Test

@@ -76,6 +76,7 @@ public class AgencyValidator {
         .tenantId(existingAgency.getTenantId())
         .demographicsDTO(updateAgencyDTO.getDemographics())
         .dataProtectionDTO(updateAgencyDTO.getDataProtection())
+        .topicIds(updateAgencyDTO.getTopicIds())
         .build();
   }
 }

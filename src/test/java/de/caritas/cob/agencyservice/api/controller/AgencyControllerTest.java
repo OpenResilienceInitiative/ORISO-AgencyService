@@ -3,6 +3,7 @@ package de.caritas.cob.agencyservice.api.controller;
 import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_AGENCIES_WITH_IDS;
 import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_LIST_OF_AGENCIES;
 import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_LIST_OF_AGENCIES_BY_TENANT;
+import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS;
 import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_LIST_OF_AGENCIES_TOPICS;
 import static de.caritas.cob.agencyservice.testHelper.TestConstants.AGENCY_ID;
 import static de.caritas.cob.agencyservice.testHelper.TestConstants.AGENCY_RESPONSE_DTO;
@@ -300,6 +301,29 @@ class AgencyControllerTest {
         .andExpect(status().isOk());
 
     verify(topicEnrichmentService, atLeastOnce()).enrichTopicIdsWithTopicData(anyList());
+  }
+
+  @Test
+  void getAvailableAgencyTopicIds_Should_ReturnTheTopicIdsWithoutEnrichment() throws Exception {
+    when(agencyService.getAgenciesTopics()).thenReturn(List.of(3, 7));
+
+    mvc.perform(get(PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS).accept(MediaType.APPLICATION_JSON))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(2))
+        .andExpect(jsonPath("$[0]").value(3))
+        .andExpect(jsonPath("$[1]").value(7));
+
+    org.mockito.Mockito.verifyNoInteractions(topicEnrichmentService);
+  }
+
+  @Test
+  void getAvailableAgencyTopicIds_Should_ReturnAnEmptyArray_When_NoTopicIsAvailable()
+      throws Exception {
+    when(agencyService.getAgenciesTopics()).thenReturn(List.of());
+
+    mvc.perform(get(PATH_GET_AVAILABLE_AGENCY_TOPIC_IDS).accept(MediaType.APPLICATION_JSON))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$.length()").value(0));
   }
 
   @Test

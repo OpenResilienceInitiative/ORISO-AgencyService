@@ -644,9 +644,8 @@ class AgencyAdminServiceTest {
   }
 
   @Test
-  void updateAgency_Should_SaveAgencyChanges_WhenAgencyIsFoundAndTopicFeatureEnabled() {
+  void updateAgency_Should_SaveAgencyChangesAndMergeTopics_WhenAgencyIsFound() {
     // given
-    ReflectionTestUtils.setField(agencyAdminService, "featureTopicsEnabled", true);
     var agency = this.easyRandom.nextObject(Agency.class);
     clearDataProtection(agency);
     agency.setCounsellingRelations(null);
@@ -665,7 +664,6 @@ class AgencyAdminServiceTest {
     verify(this.mergeService).getMergedTopicsForUpdate(Mockito.any(Agency.class), any(List.class),
         any(List.class));
     verify(this.agencyTopicEnrichmentService).enrichAgencyWithTopics(agency);
-    ReflectionTestUtils.setField(agencyAdminService, "featureTopicsEnabled", false);
   }
 
   @Test

@@ -19,7 +19,8 @@ public record ValidationErrorResponse(
       case TENANT_INACTIVE, AGENCY_DELETED -> "active";
       case INVALID_OFFLINE_STATUS,
           AGENCY_CONTAINS_CONSULTANTS,
-          AGENCY_CONTAINS_NO_CONSULTANTS -> "offline";
+          AGENCY_CONTAINS_NO_CONSULTANTS,
+          AGENCY_CONTAINS_NO_TOPICS -> "offline";
       case DATA_PROTECTION_OFFICER_IS_EMPTY,
           DATA_PROTECTION_RESPONSIBLE_IS_EMPTY,
           DATA_PROTECTION_ALTERNATIVE_RESPONSIBLE_IS_EMPTY,
@@ -49,6 +50,8 @@ public record ValidationErrorResponse(
       case AGENCY_DELETED -> "A deleted centre cannot be activated.";
       case AGENCY_CONTAINS_CONSULTANTS -> "The agency still contains consultants.";
       case AGENCY_CONTAINS_NO_CONSULTANTS -> "The agency contains no consultants.";
+      case AGENCY_CONTAINS_NO_TOPICS ->
+          "An active agency needs at least one topic; assign a topic before activating it.";
       case AGENCY_IS_ALREADY_TEAM_AGENCY -> "The agency is already a team agency.";
       case AGENCY_IS_ALREADY_DEFAULT_AGENCY -> "The agency is already a default agency.";
       case AGENCY_ACCESS_DENIED -> "Access to the agency is denied.";

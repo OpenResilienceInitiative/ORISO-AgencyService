@@ -107,14 +107,6 @@ public class TenantService {
     return tenant;
   }
 
-  /** The non-cascaded topic registration flag retains the existing tenant cache lifetime. */
-  @Cacheable(cacheNames = CacheManagerConfig.TENANT_CACHE, key = "'topics-registration:' + #tenantId")
-  public boolean isTopicsInRegistrationEnabled(Long tenantId) {
-    var tenant = getRestrictedTenantDataByTenantId(tenantId);
-    return tenant != null && tenant.getSettings() != null
-        && Boolean.TRUE.equals(tenant.getSettings().getTopicsInRegistrationEnabled());
-  }
-
   private ServiceUnavailableException settingsUnavailable() {
     return new ServiceUnavailableException(HttpStatusExceptionReason.SETTINGS_UNAVAILABLE);
   }

@@ -41,7 +41,7 @@ import de.caritas.cob.agencyservice.tenantservice.generated.web.TenantController
 
 @SpringBootTest
 @TestPropertySource(properties = {"feature.multitenancy.with.single.domain.enabled=true",
-    "multitenancy.enabled=true", "feature.topics.enabled=false"})
+    "multitenancy.enabled=true"})
 @AutoConfigureMockMvc(addFilters = false)
 @ActiveProfiles("testing")
 @Transactional
@@ -65,6 +65,10 @@ class AgencyControllerWithSingleDomainMultitenancyIT {
 
   @MockitoBean
   private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @MockitoBean
   private ApplicationSettingsApiControllerFactory applicationSettingsApiControllerFactory;
