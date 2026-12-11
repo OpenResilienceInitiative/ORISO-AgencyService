@@ -31,8 +31,10 @@ import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySettingsService;
@@ -194,7 +196,6 @@ public class AgencyServiceTest {
   @After
   public void tearDown() {
     TenantContext.clear();
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", false);
     ReflectionTestUtils.setField(agencyService, "multitenancy", false);
   }
 
@@ -375,6 +376,39 @@ public class AgencyServiceTest {
 
     assertThat(agencyService.getAgencies(Optional.of(VALID_POSTCODE), CONSULTING_TYPE_SUCHT, Optional.empty()))
         .extracting(FIELD_AGENCY_ID).contains(AGENCY_ID);
+  }
+
+  private Agency whiteSpotAgencyWithTopic(long topicId) {
+    var agency = Agency.builder().id(AGENCY_ID).name("White spot").consultingTypeId(
+        CONSULTING_TYPE_SUCHT).offline(false).isExternal(false).build();
+    agency.setAgencyTopics(new ArrayList<>(List.of(
+        de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic.builder()
+            .agency(agency).topicId(topicId).build())));
+    return agency;
+  }
+
+  @Test
+  public void getListOfAgencies_Should_ReturnWhiteSpotAgency_When_ItCarriesTheSearchedTopic()
+      throws MissingConsultingTypeException {
+    when(agencyRepository.findByIdAndDeleteDateNull(Mockito.anyLong()))
+        .thenReturn(Optional.of(whiteSpotAgencyWithTopic(2L)));
+    when(consultingTypeManager.getConsultingTypeSettings(Mockito.anyInt()))
+        .thenReturn(CONSULTING_TYPE_SETTINGS_WITH_WHITESPOT_AGENCY);
+
+    assertThat(agencyService.getAgencies(Optional.of(VALID_POSTCODE), CONSULTING_TYPE_SUCHT,
+        Optional.of(2))).extracting(FIELD_AGENCY_ID).containsExactly(AGENCY_ID);
+  }
+
+  @Test
+  public void getListOfAgencies_Should_NotReturnWhiteSpotAgency_When_ItLacksTheSearchedTopic()
+      throws MissingConsultingTypeException {
+    when(agencyRepository.findByIdAndDeleteDateNull(Mockito.anyLong()))
+        .thenReturn(Optional.of(whiteSpotAgencyWithTopic(3L)));
+    when(consultingTypeManager.getConsultingTypeSettings(Mockito.anyInt()))
+        .thenReturn(CONSULTING_TYPE_SETTINGS_WITH_WHITESPOT_AGENCY);
+
+    assertThat(agencyService.getAgencies(Optional.of(VALID_POSTCODE), CONSULTING_TYPE_SUCHT,
+        Optional.of(2)), IsEmptyCollection.empty());
   }
 
   @Test
@@ -812,33 +846,32 @@ public class AgencyServiceTest {
     this.agencyService.getAgencies(-10);
   }
 
-  @Test(expected = BadRequestException.class)
-  public void getAgencies_Should_throwBadRequestException_When_TopicIdNotProvidedAndFeatureEnabled()
+  @Test
+  public void getAgencies_Should_searchWithoutTopic_When_TopicIdNotProvided()
       throws MissingConsultingTypeException {
-    // given
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", true);
+    // given: topics are always on, but the profile's "add another agency" flow has no topic
     ExtendedConsultingTypeResponseDTO dto = new ExtendedConsultingTypeResponseDTO().registration(
         new RegistrationDTO().minPostcodeSize(5));
     when(consultingTypeManager.getConsultingTypeSettings(1)).thenReturn(dto);
-    RestrictedTenantDTO restrictedTenantDTO = new RestrictedTenantDTO().settings(
-        new Settings().topicsInRegistrationEnabled(true));
-    when(tenantService.getRestrictedTenantDataForSingleTenant()).thenReturn(restrictedTenantDTO);
 
     // when
     this.agencyService.getAgencies(Optional.of("12123"), 1, Optional.empty());
+
+    // then
+    verify(agencyRepository).searchWithoutTopic("12123", 5, 1, AGE, GENDER, COUNSELLING_RELATION,
+        TENANT_ID);
+    verify(agencyRepository, never()).searchWithTopic(any(), anyInt(), any(), anyInt(), any(),
+        any(), any(), any());
+    verifyNoInteractions(tenantService);
   }
 
   @Test
-  public void getAgencies_Should_searchByTopicId_When_TopicIdProvidedAndFeatureEnabled()
+  public void getAgencies_Should_searchByTopicId_When_TopicIdProvided_WithoutAnyTenantSetting()
       throws MissingConsultingTypeException {
     // given
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", true);
     ExtendedConsultingTypeResponseDTO dto = new ExtendedConsultingTypeResponseDTO().registration(
         new RegistrationDTO().minPostcodeSize(5));
     when(consultingTypeManager.getConsultingTypeSettings(1)).thenReturn(dto);
-    RestrictedTenantDTO restrictedTenantDTO = new RestrictedTenantDTO().settings(
-        new Settings().topicsInRegistrationEnabled(true));
-    when(tenantService.getRestrictedTenantDataForSingleTenant()).thenReturn(restrictedTenantDTO);
 
     // when
     this.agencyService.getAgencies(Optional.of("12123"), 1, Optional.of(2));
@@ -846,6 +879,69 @@ public class AgencyServiceTest {
     // then
     verify(agencyRepository).searchWithTopic("12123", 5, 1, 2, AGE, GENDER, COUNSELLING_RELATION,
         TENANT_ID);
+    verifyNoInteractions(tenantService);
+  }
+
+  private static AgencyRepository.AvailableTopic availableTopic(Long tenantId, long topicId) {
+    return new AgencyRepository.AvailableTopic() {
+      @Override
+      public Long getTenantId() {
+        return tenantId;
+      }
+
+      @Override
+      public Long getTopicId() {
+        return topicId;
+      }
+    };
+  }
+
+  @Test
+  public void getAvailableTopicIdsForRegistration_Should_SeeEveryTenant_InSingleDomainMode() {
+    var tenantUnaware = Mockito.mock(AgencyRepository.class);
+    ReflectionTestUtils.setField(agencyService, "agencyTenantUnawareRepository", tenantUnaware);
+    ReflectionTestUtils.setField(agencyService, "multitenancyWithSingleDomain", true);
+    try {
+      when(tenantUnaware.findAvailableAgencyTopics()).thenReturn(
+          List.of(availableTopic(1L, 7), availableTopic(2L, 3), availableTopic(2L, 7)));
+      when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(
+          new RestrictedTenantDTO().id(1L).active(true), new RestrictedTenantDTO().id(2L)));
+
+      assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(3, 7);
+      verify(agencyRepository, never()).findAvailableAgencyTopics();
+    } finally {
+      ReflectionTestUtils.setField(agencyService, "multitenancyWithSingleDomain", false);
+    }
+  }
+
+  @Test
+  public void getAvailableTopicIdsForRegistration_Should_SkipInactiveAndUnresolvableTenants() {
+    when(agencyRepository.findAvailableAgencyTopics()).thenReturn(List.of(
+        availableTopic(null, 1), availableTopic(1L, 2), availableTopic(2L, 3),
+        availableTopic(3L, 4)));
+    // one batch call; tenant 3 is missing from it and its own lookup fails (deleted Träger)
+    when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(
+        new RestrictedTenantDTO().id(1L).active(true),
+        new RestrictedTenantDTO().id(2L).active(false)));
+    when(tenantService.getRestrictedTenantDataByTenantId(3L))
+        .thenThrow(new org.springframework.web.client.RestClientException("404 Not Found"));
+
+    assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(1, 2);
+    verify(tenantService, times(1)).getRestrictedTenantDataByTenantIds(any());
+    verify(tenantService, never()).isTenantInactive(any());
+  }
+
+  @Test
+  public void getAvailableTopicIdsForRegistration_Should_FallBackToSingleLookups_When_TheBatchFails() {
+    when(agencyRepository.findAvailableAgencyTopics()).thenReturn(List.of(
+        availableTopic(1L, 2), availableTopic(2L, 3)));
+    when(tenantService.getRestrictedTenantDataByTenantIds(any()))
+        .thenThrow(new org.springframework.web.client.RestClientException("batch down"));
+    when(tenantService.getRestrictedTenantDataByTenantId(1L))
+        .thenReturn(new RestrictedTenantDTO().id(1L));
+    when(tenantService.getRestrictedTenantDataByTenantId(2L)).thenReturn(null);
+
+    assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(2);
   }
 
   @Test

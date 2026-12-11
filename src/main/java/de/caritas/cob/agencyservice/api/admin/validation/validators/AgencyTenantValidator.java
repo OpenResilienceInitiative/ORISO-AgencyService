@@ -1,5 +1,7 @@
 package de.caritas.cob.agencyservice.api.admin.validation.validators;
 
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import static com.fasterxml.jackson.databind.util.ClassUtil.nonNull;
 
 import de.caritas.cob.agencyservice.api.admin.validation.validators.annotation.CreateAgencyValidator;
@@ -14,6 +16,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 
 @Component
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RequiredArgsConstructor
 @UpdateAgencyValidator
 @CreateAgencyValidator

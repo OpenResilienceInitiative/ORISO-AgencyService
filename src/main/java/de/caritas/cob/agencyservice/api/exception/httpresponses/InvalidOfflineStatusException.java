@@ -21,4 +21,11 @@ public class InvalidOfflineStatusException extends CustomValidationHttpStatusExc
     super(reason);
   }
 
+  /*
+   * InvalidOfflineStatusException - BAD REQUEST 400, pointing at the given request field.
+   */
+  public InvalidOfflineStatusException(HttpStatusExceptionReason reason, String field) {
+    super(reason, field);
+  }
+
 }

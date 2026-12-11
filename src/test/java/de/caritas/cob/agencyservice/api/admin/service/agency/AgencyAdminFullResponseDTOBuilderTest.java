@@ -97,6 +97,23 @@ class AgencyAdminFullResponseDTOBuilderTest {
         .getEmbedded().getDepartments()).isEmpty();
   }
 
+  @Test
+  void fromAgency_Should_KeepTheTopicId_When_TheTopicCouldNotBeEnriched() {
+    // built topics carry no topic data; JPA-loaded ones an empty one: both keep their id
+    var withoutData = AgencyTopic.builder().agency(agency).topicId(4L).build();
+    var emptyData = AgencyTopic.builder().agency(agency).topicId(5L).build();
+    emptyData.setTopicData(new de.caritas.cob.agencyservice.api.model.TopicDTO());
+    var enriched = AgencyTopic.builder().agency(agency).topicId(6L).build();
+    enriched.setTopicData(new de.caritas.cob.agencyservice.api.model.TopicDTO().id(6L).name("Debt"));
+    agency.setAgencyTopics(List.of(withoutData, emptyData, enriched));
+
+    var topics = new AgencyAdminFullResponseDTOBuilder(agency).fromAgency().getEmbedded()
+        .getTopics();
+
+    assertThat(topics).extracting("id", "name")
+        .containsExactly(tuple(4L, null), tuple(5L, null), tuple(6L, "Debt"));
+  }
+
   private void assertBaseDTOAttributesAreMapped(AgencyAdminFullResponseDTO result) {
     assertEquals(agency.getId(), result.getEmbedded().getId());
     assertEquals(agency.getName(), result.getEmbedded().getName());

@@ -187,6 +187,18 @@ public class AgencyController implements AgenciesApi {
   }
 
   /**
+   * Public: the ids of the topics with at least one online, non-deleted agency of an active
+   * Träger, so registration offers only topics that can be served. Not enriched, because the
+   * topic names come from the public topic endpoint.
+   *
+   * @return the topic ids, empty when none is available
+   */
+  @Override
+  public ResponseEntity<List<Integer>> getAvailableAgencyTopicIds() {
+    return ResponseEntity.ok(agencyService.getAvailableTopicIdsForRegistration());
+  }
+
+  /**
    * Returns all the topics from all the agencies of a specific tenant
    *
    * @return lest of topics

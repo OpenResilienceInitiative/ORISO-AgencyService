@@ -42,8 +42,7 @@ import org.springframework.test.web.servlet.MockMvc;
 @TestPropertySource(properties = {
     "spring.profiles.active=testing",
     "multitenancy.enabled=true",
-    "feature.multitenancy.with.single.domain.enabled=true",
-    "feature.topics.enabled=false"
+    "feature.multitenancy.with.single.domain.enabled=true"
 })
 @Sql(scripts = {"/database/AgencyDatabase.sql", "/database/AgencyPickerSearch.sql"})
 class AgencyCaseSharingChangeLogAuthorizationTest {
@@ -56,6 +55,10 @@ class AgencyCaseSharingChangeLogAuthorizationTest {
   @MockitoBean private JwtDecoder jwtDecoder;
   @MockitoBean private TenantService tenantService;
   @MockitoBean private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
   @MockitoBean private UserAdminService userAdminService;
   @MockitoBean private AppointmentService appointmentService;
   @MockitoBean private DeletionAuditReporter deletionAuditReporter;

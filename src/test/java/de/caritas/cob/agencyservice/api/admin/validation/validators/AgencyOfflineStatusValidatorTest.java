@@ -21,6 +21,9 @@ import de.caritas.cob.agencyservice.api.manager.consultingtype.ConsultingTypeMan
 import de.caritas.cob.agencyservice.api.repository.agency.Agency;
 import de.caritas.cob.agencyservice.api.repository.agency.AgencyRepository;
 import de.caritas.cob.agencyservice.api.repository.agencypostcoderange.AgencyPostcodeRangeRepository;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository;
+import de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason;
 import de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model.ExtendedConsultingTypeResponseDTO;
 import de.caritas.cob.agencyservice.useradminservice.generated.web.model.ConsultantAdminResponseDTO;
 import java.util.List;
@@ -64,6 +67,9 @@ class AgencyOfflineStatusValidatorTest {
 
   @Mock
   ConsultingTypeManager consultingTypeManager;
+
+  @Mock
+  AgencyTopicRepository agencyTopicRepository;
 
   ValidateAgencyDTO validateAgencyDto;
 
@@ -120,7 +126,8 @@ class AgencyOfflineStatusValidatorTest {
     when(consultingTypeManager.getConsultingTypeSettings(anyInt())).thenReturn(consultingTypeSettings);
 
     AgencyOfflineStatusValidator agencyOfflineStatusValidator = new AgencyOfflineStatusValidator(
-        agencyRepository, agencyPostCodeRangeRepository, userAdminService, consultingTypeManager);
+        agencyRepository, agencyPostCodeRangeRepository, userAdminService, consultingTypeManager,
+        agencyTopicRepository);
     assertThrows(InvalidOfflineStatusException.class,
         () -> agencyOfflineStatusValidator.validate(validateAgencyDto));
   }
@@ -146,13 +153,113 @@ class AgencyOfflineStatusValidatorTest {
     when(consultingTypeManager.getConsultingTypeSettings(anyInt())).thenReturn(consultingTypeSettings);
 
     assertDoesNotThrow(() -> new AgencyOfflineStatusValidator(agencyRepository,
-        agencyPostCodeRangeRepository, userAdminService, consultingTypeManager)
+        agencyPostCodeRangeRepository, userAdminService, consultingTypeManager, agencyTopicRepository)
         .validate(validateAgencyDto));
   }
 
   @Test
   public void agencyOfflineStatusValidator_Should_HaveUpdateAgencyValidatorAnnotation() {
     assertTrue(AgencyOfflineStatusValidator.class.isAnnotationPresent(UpdateAgencyValidator.class));
+  }
+
+  private static final long TOPIC_AGENCY_ID = 4711L;
+
+  private AgencyOfflineStatusValidator topicValidator(boolean storedOffline,
+      List<Long> storedTopicIds) throws MissingConsultingTypeException {
+    var stored = Agency.builder().id(TOPIC_AGENCY_ID).name("Topic test").consultingTypeId(1)
+        .offline(storedOffline)
+        .build();
+    when(agencyRepository.findById(TOPIC_AGENCY_ID)).thenReturn(Optional.of(stored));
+    when(agencyTopicRepository.findAllByAgencyId(TOPIC_AGENCY_ID)).thenReturn(
+        storedTopicIds.stream().map(id -> AgencyTopic.builder().agency(stored).topicId(id).build())
+            .toList());
+    when(agencyPostCodeRangeRepository.countAllByAgencyId(TOPIC_AGENCY_ID)).thenReturn(1L);
+    when(userAdminService.getConsultantsOfAgency(anyLong(), anyInt(), anyInt()))
+        .thenReturn(ONE_CONSULTANT);
+    when(consultingTypeManager.getConsultingTypeSettings(anyInt()))
+        .thenReturn(new ExtendedConsultingTypeResponseDTO().id(1));
+    return new AgencyOfflineStatusValidator(agencyRepository, agencyPostCodeRangeRepository,
+        userAdminService, consultingTypeManager, agencyTopicRepository);
+  }
+
+  private static ValidateAgencyDTO request(Boolean offline, List<Long> topicIds) {
+    return ValidateAgencyDTO.builder().id(TOPIC_AGENCY_ID).offline(offline).topicIds(topicIds)
+        .build();
+  }
+
+  private static void assertNoTopicsReason(Runnable validation) {
+    assertNoTopicsReason("offline", validation);
+  }
+
+  /** The field names what the request changed: its topics, else the offline status. */
+  private static void assertNoTopicsReason(String field, Runnable validation) {
+    var exception = assertThrows(InvalidOfflineStatusException.class, validation::run);
+    org.junit.jupiter.api.Assertions.assertEquals(
+        HttpStatusExceptionReason.AGENCY_CONTAINS_NO_TOPICS,
+        exception.getHttpStatusExceptionReason());
+    var body = de.caritas.cob.agencyservice.api.exception.httpresponses.ValidationErrorResponse
+        .from(exception);
+    org.junit.jupiter.api.Assertions.assertEquals(field, body.field());
+    org.junit.jupiter.api.Assertions.assertEquals(
+        "An active counselling centre needs at least one topic.", body.message());
+  }
+
+  @org.junit.jupiter.api.Test
+  void activatingAnAgencyWithoutTopicIsRefusedWithNoTopicsReason() throws Exception {
+    var validator = topicValidator(true, List.of());
+    assertNoTopicsReason(() -> validator.validate(request(false, null)));
+  }
+
+  @org.junit.jupiter.api.Test
+  void activatingAnAgencyWithAStoredTopicIsAllowed() throws Exception {
+    var validator = topicValidator(true, List.of(3L));
+    assertDoesNotThrow(() -> validator.validate(request(false, null)));
+  }
+
+  @org.junit.jupiter.api.Test
+  void assigningATopicAndActivatingInOneRequestIsAllowed() throws Exception {
+    var validator = topicValidator(true, List.of());
+    assertDoesNotThrow(() -> validator.validate(request(false, List.of(7L))));
+  }
+
+  @org.junit.jupiter.api.Test
+  void activatingWhileRemovingTheLastTopicIsRefused() throws Exception {
+    var validator = topicValidator(true, List.of(3L));
+    assertNoTopicsReason("topicIds", () -> validator.validate(request(false, List.of())));
+  }
+
+  @org.junit.jupiter.api.Test
+  void removingTheLastTopicOfAnActiveAgencyIsRefused() throws Exception {
+    var validator = topicValidator(false, List.of(3L));
+    assertNoTopicsReason("topicIds", () -> validator.validate(request(null, List.of())));
+    assertNoTopicsReason("topicIds", () -> validator.validate(request(false, List.of())));
+  }
+
+  @org.junit.jupiter.api.Test
+  void deactivatingAnAgencyWithoutTopicIsAllowed() throws Exception {
+    var validator = topicValidator(false, List.of(3L));
+    assertDoesNotThrow(() -> validator.validate(request(true, List.of())));
+    var withoutTopic = topicValidator(false, List.of());
+    assertDoesNotThrow(() -> withoutTopic.validate(request(true, null)));
+  }
+
+  @org.junit.jupiter.api.Test
+  void alreadyActiveAgencyWithoutTopicStaysEditableWhileItsTopicsDoNotChange() throws Exception {
+    var validator = topicValidator(false, List.of());
+    assertDoesNotThrow(() -> validator.validate(request(false, null)));
+    assertDoesNotThrow(() -> validator.validate(request(false, List.of())));
+    assertDoesNotThrow(() -> validator.validate(request(null, null)));
+  }
+
+  @org.junit.jupiter.api.Test
+  void topicRuleAlsoAppliesToTheWhiteSpotAgency() throws Exception {
+    var validator = topicValidator(true, List.of());
+    when(agencyPostCodeRangeRepository.countAllByAgencyId(TOPIC_AGENCY_ID)).thenReturn(0L);
+    var whiteSpot = new de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model
+        .WhiteSpotDTO().whiteSpotAgencyAssigned(true).whiteSpotAgencyId((int) TOPIC_AGENCY_ID);
+    when(consultingTypeManager.getConsultingTypeSettings(anyInt()))
+        .thenReturn(new ExtendedConsultingTypeResponseDTO().id(1).whiteSpot(whiteSpot));
+    assertNoTopicsReason(() -> validator.validate(request(false, null)));
   }
 
 }
