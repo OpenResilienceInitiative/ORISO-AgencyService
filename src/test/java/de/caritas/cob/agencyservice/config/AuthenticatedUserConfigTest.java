@@ -227,4 +227,67 @@ public class AuthenticatedUserConfigTest {
     assertThat(principal.getRoles()).isEmpty();
   }
 
+
+  // ORISO-Admin#1368: the actor's display name for audit logs comes from the Keycloak profile
+  // claims, never from the login.
+
+  @Test
+  public void displayName_Should_ComeFromTheFullNameClaim() {
+    givenRequestWith(human().claim("name", "  Erika   Musterfrau ").build());
+
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().getDisplayName())
+        .isEqualTo("Erika Musterfrau");
+  }
+
+  @Test
+  public void displayName_Should_JoinGivenAndFamilyName_When_FullNameIsMissing() {
+    givenRequestWith(human().claim("given_name", "Erika").claim("family_name", "Musterfrau")
+        .build());
+
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().getDisplayName())
+        .isEqualTo("Erika Musterfrau");
+  }
+
+  @Test
+  public void displayName_Should_BeNull_When_NoNameClaimExists() {
+    givenRequestWith(human().claim("email", "erika@example.org").build());
+
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().getDisplayName()).isNull();
+  }
+
+  @Test
+  public void displayName_Should_NeverBeALoginOrEmail() {
+    givenRequestWith(human().claim("name", "erika@example.org").build());
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().getDisplayName()).isNull();
+
+    givenRequestWith(human().claim("name", "Erika.Admin").build());
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().getDisplayName()).isNull();
+
+    givenRequestWith(human().claim("given_name", "erika_at_example.org").build());
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().getDisplayName()).isNull();
+
+    givenRequestWith(human().claim("name", "enc.JBSWY3DP").build());
+    assertThat(authenticatedUserConfig.getAuthenticatedUser().getDisplayName()).isNull();
+  }
+
+  @Test
+  public void displayName_Should_BeNull_ForTechnicalPrincipal() {
+    var config = new AuthenticatedUserConfig(new TechnicalServiceIdentity(new MockEnvironment()
+        .withProperty("IDENTITY_TECHNICAL_CLIENT_ID", "backend-technical")
+        .withProperty("TECHNICAL_SERVICE_SUBJECT", "technical-subject")),
+        new TaskServiceIdentity(new MockEnvironment()));
+    givenRequestWith(Jwt.withTokenValue("test-token").header("alg", "none")
+        .subject("technical-subject").claim("azp", "backend-technical")
+        .expiresAt(Instant.now().plusSeconds(60)).claim("name", "Technical Account")
+        .claim("resource_access", Map.of())
+        .claim("realm_access", Map.of("roles", List.of("technical"))).build());
+
+    assertThat(config.getAuthenticatedUser().getDisplayName()).isNull();
+  }
+
+  private static Jwt.Builder human() {
+    return Jwt.withTokenValue("test-token").header("alg", "none").subject("human-subject")
+        .claim("username", "erika.admin").claim("preferred_username", "erika.admin")
+        .claim("realm_access", Map.of("roles", List.of("agency-admin")));
+  }
 }

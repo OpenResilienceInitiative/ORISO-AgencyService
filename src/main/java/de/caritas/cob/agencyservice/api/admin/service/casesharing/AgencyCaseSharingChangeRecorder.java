@@ -109,7 +109,8 @@ public class AgencyCaseSharingChangeRecorder {
             .tenantId(tenantId)
             .changedAt(LocalDateTime.now(ZoneOffset.UTC))
             .changedByUserId(truncate(actorUserId(), USER_ID_MAX_LENGTH))
-            .changedByName(truncate(actorName(), NAME_MAX_LENGTH))
+            // ORISO-Admin#1368: the display name only; the login is no longer stored.
+            .changedByDisplayName(truncate(actorDisplayName(), NAME_MAX_LENGTH))
             .previousModel(previous)
             .newModel(next)
             .source(source)
@@ -154,9 +155,10 @@ public class AgencyCaseSharingChangeRecorder {
     }
   }
 
-  private String actorName() {
+  /** Null if the actor has no display name; never falls back to the login. */
+  private String actorDisplayName() {
     try {
-      return authenticatedUser.getUsername();
+      return authenticatedUser.getDisplayName();
     } catch (RuntimeException e) {
       return null;
     }

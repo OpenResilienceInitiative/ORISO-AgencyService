@@ -51,6 +51,7 @@ class AgencyCaseSharingChangeRecorderTest {
   void actor() {
     lenient().when(authenticatedUser.getUserId()).thenReturn("user-1");
     lenient().when(authenticatedUser.getUsername()).thenReturn("tenant-admin");
+    lenient().when(authenticatedUser.getDisplayName()).thenReturn("Erika Musterfrau");
   }
 
   @Test
@@ -77,7 +78,9 @@ class AgencyCaseSharingChangeRecorderTest {
     assertThat(row.getNewModel()).isEqualTo("TEAM_COUNSELLING");
     assertThat(row.getSource()).isEqualTo(AGENCY_SETTINGS);
     assertThat(row.getChangedByUserId()).isEqualTo("user-1");
-    assertThat(row.getChangedByName()).isEqualTo("tenant-admin");
+    // ORISO-Admin#1368: the display name, never the login.
+    assertThat(row.getChangedByDisplayName()).isEqualTo("Erika Musterfrau");
+    assertThat(row.getChangedByName()).isNull();
     assertThat(row.getChangedAt()).isAfter(before);
   }
 
@@ -171,13 +174,29 @@ class AgencyCaseSharingChangeRecorderTest {
   void rowWithoutActor_When_NoAuthenticatedRequest() {
     when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
     when(authenticatedUser.getUserId()).thenThrow(new IllegalStateException("no request scope"));
-    when(authenticatedUser.getUsername()).thenThrow(new IllegalStateException("no request scope"));
+    when(authenticatedUser.getDisplayName())
+        .thenThrow(new IllegalStateException("no request scope"));
 
     recorder.recordIfEffectiveModelChanged(
         AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, NONE, false, AGENCY_SETTINGS);
 
     var row = savedRow();
     assertThat(row.getChangedByUserId()).isNull();
+    assertThat(row.getChangedByName()).isNull();
+    assertThat(row.getChangedByDisplayName()).isNull();
+  }
+
+  @Test
+  void rowWithoutDisplayName_When_TheActorHasNoName_NeverTheLogin() {
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
+    when(authenticatedUser.getDisplayName()).thenReturn(null);
+
+    recorder.recordIfEffectiveModelChanged(
+        AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, NONE, false, AGENCY_SETTINGS);
+
+    var row = savedRow();
+    assertThat(row.getChangedByUserId()).isEqualTo("user-1");
+    assertThat(row.getChangedByDisplayName()).isNull();
     assertThat(row.getChangedByName()).isNull();
   }
 
@@ -194,7 +213,8 @@ class AgencyCaseSharingChangeRecorderTest {
     assertThat(row.getPreviousModel()).isNull();
     assertThat(row.getNewModel()).isEqualTo("TEAM_COUNSELLING");
     assertThat(row.getSource()).isEqualTo(AGENCY_CREATED);
-    assertThat(row.getChangedByName()).isEqualTo("tenant-admin");
+    assertThat(row.getChangedByDisplayName()).isEqualTo("Erika Musterfrau");
+    assertThat(row.getChangedByName()).isNull();
   }
 
   @Test

@@ -2,6 +2,7 @@ package de.caritas.cob.agencyservice.config;
 
 import com.google.common.collect.Lists;
 import de.caritas.cob.agencyservice.api.exception.KeycloakException;
+import de.caritas.cob.agencyservice.api.util.ActorDisplayName;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.config.security.TechnicalServiceIdentity;
 import de.caritas.cob.agencyservice.config.security.TaskServiceIdentity;
@@ -73,6 +74,8 @@ public class AuthenticatedUserConfig {
       authenticatedUser.setUserId(resolveUserId(claimMap));
       authenticatedUser.setUsername(decodeUsername(getUserAttribute(claimMap, CLAIM_NAME_USERNAME)));
       authenticatedUser.setTenantId(getTenantId(claimMap));
+      authenticatedUser.setDisplayName(
+          ActorDisplayName.fromClaims(claimMap, authenticatedUser.getUsername()));
     }
     authenticatedUser.setRoles(extractRealmRoles(authenticationToken.getToken()).stream().collect(
         Collectors.toSet()));

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
+  <!-- ORISO-Admin#1368: the case sharing log shows the actor's display name, never a login.
+       Existing rows keep their login in changed_by_name (not read any more) and get no display
+       name, so no existing data is rewritten. Additive and nullable; rollback drops the column. -->
+  <changeSet id="addAgencyCaseSharingChangeDisplayName" author="oriso">
+    <preConditions onFail="MARK_RAN">
+      <not><columnExists tableName="agency_case_sharing_change" columnName="changed_by_display_name"/></not>
+    </preConditions>
+    <addColumn tableName="agency_case_sharing_change">
+      <column name="changed_by_display_name" type="VARCHAR(255)"/>
+    </addColumn>
+    <rollback><dropColumn tableName="agency_case_sharing_change" columnName="changed_by_display_name"/></rollback>
+  </changeSet>
+</databaseChangeLog>
