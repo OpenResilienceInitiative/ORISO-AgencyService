@@ -43,7 +43,7 @@ class LegacyChatConfigurationTest {
     assertTrue(mainWorkflow.contains("id: image"));
     assertTrue(mainWorkflow.contains("push_to_ghcr: true"));
     assertTrue(
-        buildAction.contains("aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514"));
+        buildAction.contains("aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567"));
     assertTrue(buildAction.contains("version: v0.70.0"));
     assertTrue(mainWorkflow.contains("actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6"));
     assertTrue(
