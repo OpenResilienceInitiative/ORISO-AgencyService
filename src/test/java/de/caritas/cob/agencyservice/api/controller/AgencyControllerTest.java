@@ -84,6 +84,9 @@ class AgencyControllerTest {
       agencyStatisticsNamesService;
 
   @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.matching.AgencyMatchService agencyMatchService;
+
+  @MockitoBean
   private LinkDiscoverers linkDiscoverers;
 
   @MockitoBean
