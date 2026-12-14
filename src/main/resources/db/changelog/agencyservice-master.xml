@@ -133,4 +133,6 @@
   <include file="db/changelog/changeset/0044_agency_topic_legal_draft/0044_changeSet.xml"/>
   <!-- ORISO-Admin#1724: which Fachbereich texts an adopted template replaces on publish. -->
   <include file="db/changelog/changeset/0045_agency_legal_draft_replace_topics/0045_changeSet.xml"/>
+  <!-- ADR-040: per-centre matching criteria for "Beratungsstelle waehlen". -->
+  <include file="db/changelog/changeset/0046_agency_matching_criteria/0046_changeSet.xml"/>
 </databaseChangeLog>

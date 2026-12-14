@@ -5,6 +5,8 @@ import static java.util.Optional.ofNullable;
 import de.caritas.cob.agencyservice.api.model.AgencyResponseDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyContactDetailsDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyMatrixCredentialsDTO;
+import de.caritas.cob.agencyservice.api.model.AgencyMatchRequestDTO;
+import de.caritas.cob.agencyservice.api.model.AgencyMatchResponseDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyTopicsDTO;
 import de.caritas.cob.agencyservice.api.model.DepartmentLegalContentDTO;
 import de.caritas.cob.agencyservice.api.model.DepartmentLegalDTO;
@@ -13,10 +15,12 @@ import de.caritas.cob.agencyservice.api.service.AgencyService;
 import de.caritas.cob.agencyservice.api.service.DepartmentLegalService;
 import de.caritas.cob.agencyservice.api.service.legal.ResolvedLegalText;
 import de.caritas.cob.agencyservice.api.service.TopicEnrichmentService;
+import de.caritas.cob.agencyservice.api.service.matching.AgencyMatchService;
 import de.caritas.cob.agencyservice.generated.api.controller.AgenciesApi;
 import io.swagger.annotations.Api;
 import de.caritas.cob.agencyservice.api.statistics.AgencyStatisticsNameDTO;
 import de.caritas.cob.agencyservice.api.statistics.AgencyStatisticsNamesService;
+import jakarta.validation.Valid;
 import java.util.List;
 import java.util.Optional;
 import lombok.NonNull;
@@ -28,6 +32,7 @@ import org.springframework.util.CollectionUtils;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -43,6 +48,7 @@ public class AgencyController implements AgenciesApi {
   private final @NonNull TopicEnrichmentService topicEnrichmentService;
   private final @NonNull DepartmentLegalService departmentLegalService;
   private final @NonNull AgencyStatisticsNamesService agencyStatisticsNamesService;
+  private final @NonNull AgencyMatchService agencyMatchService;
 
   /**
    * Beratungsstelle names for the platform statistics panel (ORISO-UserService#1666); exposed as
@@ -52,6 +58,20 @@ public class AgencyController implements AgenciesApi {
   @PreAuthorize("@statisticsNamesAuthorization.mayReadNames()")
   public ResponseEntity<List<AgencyStatisticsNameDTO>> getAgencyStatisticsNames() {
     return ResponseEntity.ok(agencyStatisticsNamesService.findNames());
+  }
+
+  @Override
+  public ResponseEntity<AgencyMatchResponseDTO> matchAgencies(
+      AgencyMatchRequestDTO agencyMatchRequestDTO) {
+    return ResponseEntity.ok(agencyMatchService.match(agencyMatchRequestDTO));
+  }
+
+  /** The UserService re-check at registration (ADR-040 decision 10), as the technical user. */
+  @PostMapping("/internal/agencies/match")
+  public ResponseEntity<AgencyMatchResponseDTO> matchAgenciesInternal(
+      @Valid @RequestBody AgencyMatchRequestDTO agencyMatchRequestDTO,
+      @RequestParam(required = false) Long tenantId) {
+    return ResponseEntity.ok(agencyMatchService.matchForTenant(agencyMatchRequestDTO, tenantId));
   }
 
   @GetMapping("/internal/agencies/{agencyId}/matrix-service-account")
