@@ -472,6 +472,9 @@
                 <openApiNullable>false</openApiNullable>
               </configOptions>
               <inputSpec>${project.basedir}/api/agencyservice.yaml</inputSpec>
+              <schemaMappings>
+                <schemaMapping>AgencyStatisticsNameDTO=de.caritas.cob.agencyservice.api.statistics.AgencyStatisticsNameDTO</schemaMapping>
+              </schemaMappings>
               <generatorName>spring</generatorName>
               <apiPackage>${project.groupId}.${project.artifactId}.generated.api.controller
               </apiPackage>
@@ -644,6 +647,8 @@
                 <sourceFolder>/</sourceFolder>
                 <library>resttemplate</library>
                 <dateLibrary>java8</dateLibrary>
+                <!-- A missing required topics array must fail validation before caching. -->
+                <containerDefaultToNull>true</containerDefaultToNull>
               </configOptions>
               <inputSpec>${project.basedir}/services/topicservice.yaml</inputSpec>
               <generatorName>java</generatorName>

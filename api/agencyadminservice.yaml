@@ -62,21 +62,27 @@ paths:
             example: 40
         - name: page
           in: query
-          description: Number of page where to start in the query (1 = first page)
+          description: >-
+            One-based page number. A non-positive value selects page 1 and its links.
           required: true
           schema:
             type: integer
             example: 1
         - name: perPage
           in: query
-          description: Number of items which are being returned per page
+          description: >-
+            Number of agencies on a page. The server accepts at most 10000.
+            A non-positive value returns an empty page with the matching total.
           required: true
           schema:
             type: integer
+            x-server-maximum: 10000
             example: 20
         - name: sort
           in: query
-          description: The sort parameter containing field and order the response should be sorted
+          description: >-
+            Sort field and direction. Agency ID ascending is the default and breaks ties
+            when sorting by another field.
           schema:
             $ref: '#/components/schemas/Sort'
       responses:
@@ -87,7 +93,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgencyAdminSearchResultDTO'
         400:
-          description: BAD REQUEST - invalid/incomplete request or body object
+          description: Invalid or incomplete request, including perPage above 10000
         401:
           description: UNAUTHORIZED - no/invalid role/authorization
         500:
@@ -2308,7 +2314,6 @@ components:
             (null when TenantService cannot be reached).
           example: "Caritas Köln"
         dataProtection:
-          type: object
           $ref: '#/components/schemas/DataProtectionDTO'
         content:
           $ref: '#/components/schemas/AgencyLegalContentDTO'
@@ -2396,13 +2401,10 @@ components:
             type: string
             enum: [ AGENCY_RESPONSIBLE, ALTERNATIVE_REPRESENTATIVE, DATA_PROTECTION_OFFICER ]
           agencyDataProtectionResponsibleContact:
-            type: object
             $ref: '#/components/schemas/DataProtectionContactDTO'
           alternativeDataProtectionRepresentativeContact:
-            type: object
             $ref: '#/components/schemas/DataProtectionContactDTO'
           dataProtectionOfficerContact:
-            type: object
             $ref: '#/components/schemas/DataProtectionContactDTO'
 
     DataProtectionContactDTO:
@@ -2555,7 +2557,6 @@ components:
             type: string
             enum: [ RELATIVE_COUNSELLING, SELF_COUNSELLING, PARENTAL_COUNSELLING]
         dataProtection:
-          type: object
           $ref: '#/components/schemas/DataProtectionDTO'
         agencyLogo:
           type: string
@@ -2726,7 +2727,6 @@ components:
             type: string
             enum: [ RELATIVE_COUNSELLING, SELF_COUNSELLING, PARENTAL_COUNSELLING ]
         dataProtection:
-          type: object
           $ref: '#/components/schemas/DataProtectionDTO'
         content:
           $ref: '#/components/schemas/AgencyLegalContentDTO'

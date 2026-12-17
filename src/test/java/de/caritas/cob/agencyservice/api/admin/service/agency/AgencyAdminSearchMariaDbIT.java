@@ -6,10 +6,14 @@ import static org.mockito.Mockito.when;
 
 import de.caritas.cob.agencyservice.AgencyServiceApplication;
 import de.caritas.cob.agencyservice.api.service.TenantService;
+import de.caritas.cob.agencyservice.api.service.TopicService;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.api.model.Sort;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
+import de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO;
+import jakarta.persistence.EntityManagerFactory;
 import java.util.List;
+import org.hibernate.SessionFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -36,7 +40,7 @@ import org.testcontainers.mariadb.MariaDBContainer;
     "spring.liquibase.contexts=seed",
     "spring.jpa.hibernate.ddl-auto=validate",
     "multitenancy.enabled=false",
-    "feature.topics.enabled=false"})
+    "feature.topics.enabled=true"})
 class AgencyAdminSearchMariaDbIT {
   @Container
   static final MariaDBContainer MARIA_DB = new MariaDBContainer("mariadb:10.11.18")
@@ -51,9 +55,10 @@ class AgencyAdminSearchMariaDbIT {
 
   @Autowired private AgencyAdminSearchService search;
   @Autowired private JdbcTemplate jdbc;
+  @Autowired private EntityManagerFactory entityManagerFactory;
   @MockitoBean private AuthenticatedUser user;
   @MockitoBean private TenantService tenantService;
-  @MockitoBean private de.caritas.cob.agencyservice.api.service.TopicEnrichmentService enrichment;
+  @MockitoBean private TopicService topics;
 
   @BeforeEach
   void fixtures() {
@@ -72,7 +77,36 @@ class AgencyAdminSearchMariaDbIT {
 
   @AfterEach
   void cleanup() {
+    jdbc.update("delete from agency_topic where agency_id between 981001 and 981100");
+    jdbc.update("delete from agency where id between 981001 and 981100");
     jdbc.update("delete from agency where id between 980001 and 980003");
+  }
+
+  @Test
+  void sharedTopicsAreMatchedBeforePagingWithoutOneCandidateIdPerBind() {
+    jdbc.update("insert into agency (id,id_old,tenant_id,name,postcode,consulting_type) "
+        + "select 981000+seq,981000+seq,71,'Centre','12345',0 from seq_1_to_100");
+    jdbc.update("insert into agency_topic (id,agency_id,topic_id) "
+        + "select 981000+seq,981000+seq,711 from seq_1_to_100");
+    jdbc.update("insert into agency_topic (id,agency_id,topic_id) values (981101,981100,712)");
+    when(topics.getAllTopics()).thenReturn(List.of(
+        new TopicDTO().id(711L).name("Cré dit").description("Finance"),
+        new TopicDTO().id(712L).name("Recht").description("Legal advice")));
+    var sort = new Sort().field(Sort.FieldEnum.ID).order(Sort.OrderEnum.ASC);
+    var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+    statistics.setStatisticsEnabled(true);
+    try {
+      statistics.clear();
+      var page = search.searchAgencies("eclair cre centre", 10, 10, sort);
+      assertThat(page.getTotal()).isEqualTo(100);
+      assertThat(page.getEmbedded().getLast().getEmbedded().getId()).isEqualTo(981100L);
+      assertThat(statistics.getPrepareStatementCount()).isEqualTo(4);
+      var match = search.searchAgencies("cre recht", 1, 1, sort);
+      assertThat(match.getTotal()).isOne();
+      assertThat(match.getEmbedded().getFirst().getEmbedded().getId()).isEqualTo(981100L);
+    } finally {
+      statistics.setStatisticsEnabled(false);
+    }
   }
 
   @Test

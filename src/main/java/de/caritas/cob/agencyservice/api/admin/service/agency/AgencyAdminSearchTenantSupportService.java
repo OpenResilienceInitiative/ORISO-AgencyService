@@ -25,17 +25,6 @@ public class AgencyAdminSearchTenantSupportService extends AgencyAdminSearchServ
   }
 
   @Override
-  protected Predicate[] createSearchAgenciesWithKeywordFilterPredicate(
-      AgencyAdminSearch agencyAdminSearch, CriteriaBuilder criteriaBuilder,
-      Root<Agency> root) {
-    return new Predicate[]{
-        tenantPredicate(criteriaBuilder, root),
-        keywordSearchPredicate(agencyAdminSearch, criteriaBuilder, root),
-        searchFilterPredicate(agencyAdminSearch, criteriaBuilder, root),
-        agencyAdminFilterPredicate(criteriaBuilder, root)};
-  }
-
-  @Override
   public Predicate callerScopePredicate(CriteriaBuilder criteriaBuilder, Root<Agency> root) {
     return criteriaBuilder.and(
         agencyAdminFilterPredicate(criteriaBuilder, root), tenantPredicate(criteriaBuilder, root));
@@ -55,7 +44,7 @@ public class AgencyAdminSearchTenantSupportService extends AgencyAdminSearchServ
   protected Predicate[] agenciesWithoutKeywordFilterPredicates(
       AgencyAdminSearch agencyAdminSearch, CriteriaBuilder criteriaBuilder, Root<Agency> root) {
     return new Predicate[] {
-        agencyAdminFilterPredicate(criteriaBuilder, root),
+        agencyAdminFilterPredicate(criteriaBuilder, root, agencyAdminSearch),
         tenantPredicate(criteriaBuilder, root),
         searchFilterPredicate(agencyAdminSearch, criteriaBuilder, root)};
   }

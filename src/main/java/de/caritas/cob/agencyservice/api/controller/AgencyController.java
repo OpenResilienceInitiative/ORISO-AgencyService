@@ -54,7 +54,7 @@ public class AgencyController implements AgenciesApi {
    * Beratungsstelle names for the platform statistics panel (ORISO-UserService#1666); exposed as
    * {@code /service/agencies/statistics/names} through the agency rewrite ingress.
    */
-  @GetMapping("/agencies/statistics/names")
+  @Override
   @PreAuthorize("@statisticsNamesAuthorization.mayReadNames()")
   public ResponseEntity<List<AgencyStatisticsNameDTO>> getAgencyStatisticsNames() {
     return ResponseEntity.ok(agencyStatisticsNamesService.findNames());

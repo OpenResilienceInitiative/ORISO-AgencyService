@@ -9,10 +9,35 @@ import static org.hamcrest.Matchers.nullValue;
 import de.caritas.cob.agencyservice.api.model.HalLink.MethodEnum;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class SearchResultLinkBuilderTest {
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
+  void nonPositivePageLinksUseTheSameFirstPageAsTheQuery(int page) {
+    var links = SearchResultLinkBuilder.getInstance()
+        .withPage(page).withPerPage(1).withTotalResults(2).buildSearchResultLinks();
+
+    assertThat(links.getSelf().getHref(),
+        is("/agencyadmin/agencies?page=1&perPage=1{&q,excludeDeleted,tenantId}"));
+    assertThat(links.getPrevious(), nullValue());
+    assertThat(links.getNext().getHref(),
+        is("/agencyadmin/agencies?page=2&perPage=1{&q,excludeDeleted,tenantId}"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1, Integer.MIN_VALUE})
+  void nonPositivePageSizeCannotOfferNavigationThroughEmptyPages(int size) {
+    var links = SearchResultLinkBuilder.getInstance()
+        .withPage(2).withPerPage(size).withTotalResults(50).buildSearchResultLinks();
+
+    assertThat(links.getNext(), nullValue());
+    assertThat(links.getPrevious(), nullValue());
+  }
 
   @Test
   void buildSearchResultLinks_Should_returnSearchResultLinks_When_allParametersAreSet() {

@@ -75,6 +75,8 @@ public class SecurityConfig {
   public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
     var httpSecurity = http.csrf(csrf -> csrf.disable())
+        // Keycloak owns sign-out. The default LogoutFilter redirects before the deny-all rule.
+        .logout(logout -> logout.disable())
         .addFilterBefore(new StatelessCsrfFilter(csrfCookieProperty, csrfHeaderProperty),
             CsrfFilter.class);
 

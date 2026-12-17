@@ -22,6 +22,7 @@ import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Expression;
 import jakarta.persistence.criteria.Path;
 import jakarta.persistence.criteria.Predicate;
@@ -149,7 +150,7 @@ class AgencyAdminSearchTenantSupportServiceTest {
 
     Predicate[] predicates =
         service.createSearchAgenciesWithKeywordFilterPredicate(
-            agencyAdminSearch, criteriaBuilder, root);
+            agencyAdminSearch, criteriaBuilder, root, mock(CriteriaQuery.class));
 
     assertThat(predicates).hasSize(4);
     verify(criteriaBuilder).or(any(Predicate.class), any(Predicate.class), any(Predicate.class));

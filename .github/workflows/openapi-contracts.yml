@@ -32,7 +32,7 @@ jobs:
       uses: actions/checkout@v6
       with:
         repository: OpenResilienceInitiative/ORISO-ConsultingTypeService
-        ref: dev
+        ref: ${{ github.event_name == 'pull_request' && 'c7cbc1a771ea168693b25912877a0a92912242ca' || 'dev' }}
         path: .providers/consulting
 
     - name: Checkout TenantService provider

@@ -4,6 +4,7 @@ import de.caritas.cob.agencyservice.api.admin.validation.validators.model.Valida
 import de.caritas.cob.agencyservice.api.tenant.TenantContext;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import org.assertj.core.api.Fail;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -22,6 +23,11 @@ class AgencyTenantValidatorTest {
   public void setup() {
     TenantContext.clear();
     agencyTenantValidator = new AgencyTenantValidator(authenticatedUser);
+  }
+
+  @AfterEach
+  void clearTenant() {
+    TenantContext.clear();
   }
 
   @Test

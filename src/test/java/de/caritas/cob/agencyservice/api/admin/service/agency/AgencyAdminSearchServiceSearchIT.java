@@ -43,7 +43,7 @@ import org.springframework.test.context.jdbc.Sql;
     "feature.topics.enabled=false"})
 @AutoConfigureTestDatabase(replace = Replace.ANY)
 @DirtiesContext(classMode = ClassMode.BEFORE_CLASS)
-@Sql(scripts = "/database/AgencyDatabase.sql")
+@Sql(scripts = "/database/AgencyDatabase.sql", executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class AgencyAdminSearchServiceSearchIT {
 
   @MockitoBean
@@ -103,6 +103,14 @@ class AgencyAdminSearchServiceSearchIT {
         .getEmbedded();
 
     assertThat(agencies, hasSize(0));
+  }
+
+  @Test
+  public void pageOffsetOverflowReturnsNoResultsAndNoWrappedNextPage() {
+    var result = agencyAdminSearchService.searchAgencies("", Integer.MAX_VALUE, 2, null);
+    assertThat(result.getTotal(), is(1138));
+    assertThat(result.getEmbedded(), hasSize(0));
+    assertThat(result.getLinks().getNext(), nullValue());
   }
 
   @Test
