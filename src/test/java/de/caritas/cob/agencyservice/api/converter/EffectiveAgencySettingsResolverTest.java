@@ -1,20 +1,23 @@
 package de.caritas.cob.agencyservice.api.converter;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason;
+import de.caritas.cob.agencyservice.api.exception.httpresponses.ServiceUnavailableException;
 import de.caritas.cob.agencyservice.api.model.Settings;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode;
 import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy;
-import de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode;
-import java.util.Map;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.http.HttpStatus;
 
 /**
  * Truth tables for the effective feature flags served on the public agency response
@@ -191,9 +194,7 @@ class EffectiveAgencySettingsResolverTest {
           "showAskerProfile",
           "isVideoCallAllowed");
 
-  // ---------------------------------------------------------------------------------------------
   // Registry coverage: every common flag is resolved, nothing more, nothing less.
-  // ---------------------------------------------------------------------------------------------
 
   @Test
   void registry_should_coverEveryFlagSharedByTraegerAndAgencySettings() {
@@ -605,9 +606,7 @@ class EffectiveAgencySettingsResolverTest {
     assertThat(agency.getFeatureGroupChatV2Enabled()).isTrue();
   }
 
-  // ---------------------------------------------------------------------------------------------
   // Degraded input
-  // ---------------------------------------------------------------------------------------------
 
   @Test
   void applyTo_should_keepAgencyValues_whenTraegerSettingsAreUnavailable() {
@@ -632,9 +631,7 @@ class EffectiveAgencySettingsResolverTest {
     EffectiveAgencySettingsResolver.applyTo(null, newTraeger());
   }
 
-  // ---------------------------------------------------------------------------------------------
   // Helpers
-  // ---------------------------------------------------------------------------------------------
 
   private static de.caritas.cob.agencyservice.tenantservice.generated.web.model.Settings
       newTraeger() {
@@ -712,6 +709,35 @@ class EffectiveAgencySettingsResolverTest {
     assertThat(get(agency, direct)).isFalse();
     assertThat(agency.getPermissionPolicies().get(direct).getValue()).isFalse();
     assertThat(agency.getPermissionPolicies().get(direct).getMode().getValue()).isEqualTo("ENFORCED");
+  }
+
+  private static BooleanPermissionPolicy[] malformedPolicies() {
+    return new BooleanPermissionPolicy[] {
+        null,
+        new BooleanPermissionPolicy().mode(PermissionPolicyMode.ENFORCED),
+        new BooleanPermissionPolicy().value(false)
+    };
+  }
+
+  @ParameterizedTest
+  @MethodSource("malformedPolicies")
+  void malformedTenantPolicyFailsClosedBeforeAnyAgencyFlagsAreChanged(
+      BooleanPermissionPolicy malformed) {
+    var agency = new Settings().featureThreadsEnabled(true).featureAudioCallsEnabled(true);
+    var parent = newTraeger().featureThreadsEnabled(false).featureAudioCallsEnabled(false);
+    var policies = new LinkedHashMap<String, BooleanPermissionPolicy>();
+    policies.put("featureThreadsEnabled", policy(false, "ENFORCED"));
+    policies.put("featureAudioCallsEnabled", malformed);
+
+    assertThatThrownBy(() -> EffectiveAgencySettingsResolver.applyTo(agency, parent, policies))
+        .isInstanceOfSatisfying(ServiceUnavailableException.class, error -> {
+          assertThat(error.getHttpStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+          assertThat(error.getHttpStatusExceptionReason())
+              .isEqualTo(HttpStatusExceptionReason.SETTINGS_UNAVAILABLE);
+        });
+    assertThat(agency.getFeatureThreadsEnabled()).isTrue();
+    assertThat(agency.getFeatureAudioCallsEnabled()).isTrue();
+    assertThat(agency.getPermissionPolicies()).isNullOrEmpty();
   }
 
   @Test
