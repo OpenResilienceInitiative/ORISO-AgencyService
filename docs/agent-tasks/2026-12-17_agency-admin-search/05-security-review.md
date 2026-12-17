@@ -48,3 +48,22 @@ documented statistics route. The checks used synthetic identities locally.
   query plans and latency when enabling the scoped endpoint. Use synthetic
   fixtures for diagnosis and keep authorization headers and user queries out of
   evidence.
+
+## Request host and filter errors
+
+The common onboarding check found a catalogue request that failed during domain
+parsing. The same three synthetic host cases failed in this service. When a
+tenant subdomain is required, a numeric address or an invalid domain now
+denies the request without copying the Host value into the exception. The
+filter maps a denial during resolution to HTTP 403 before calling the next
+handler. Its cleanup also runs on that path. The guard is limited to resolution
+so failures in subsequent handlers and unrelated resolver failures still
+propagate. A valid single-label service host and a proper tenant domain keep
+their existing behaviour.
+
+Four path tests exposed substring matching in the old exception list. A longer
+name and a nested path both skipped tenant resolution. A fixed set now covers only
+the exact global paths and the health subtree within the servlet context. It also
+removes the list allocation and URI logging on each request. All fourteen filter
+tests pass, including four positive exemptions. These checks cover dispatch into
+a filter chain. They do not demonstrate access to records on a deployed service.

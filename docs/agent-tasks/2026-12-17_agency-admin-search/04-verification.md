@@ -49,6 +49,11 @@ field matched. No browser cookie reached the provider. Before the new route was
 added, the original provider at `f3a8f934` returned HTTP 404 in its authenticated
 Spring MVC test. The generated client fallback also covers 405.
 
+The final packaged client repeated both rows against the local catalogue
+runtime image. The independent provider check also mixed 40 reads per
+mode across four workers and checked the public registration route,
+missing tenant assignments and technical callers.
+
 ## Failure cases observed before the fixes
 
 - The original query issued individual catalogue GETs and a separate tenant
@@ -92,7 +97,7 @@ The migration test starts a disposable database on a dynamically assigned port.
 ```bash
 ./mvnw -B -Dtest=AgencyTopicModeTest,TopicServiceTest,AgencyAdminSearchHttpTest,AgencyRouteContractTest,SearchResultLinkBuilderTest test
 ./mvnw -B -Dtest=AgencyAdminSearchPickerIT,AgencyAdminSearchServiceSearchIT,AgencyAdminSearchMariaDbIT,AgencyAdminSearchServiceIT,StatisticsReaderAgencyNamesIT,AgencyControllerAuthorizationIT test
-./mvnw -B -Dspring.test.context.cache.maxSize=4 package
+./mvnw -B -Dspring.test.context.cache.maxSize=4 -DskipITs=false clean verify
 python3 scripts/ci/verify-test-reports.py target/surefire-reports/TEST-*.xml
 ./mvnw -B checkstyle:check@validate
 python3 -m pytest -q tests/contracts tests/ci
@@ -104,7 +109,50 @@ concurrent languages, shared deployments and the configured and legacy hosts.
 The route test compares registered HTTP methods and paths to both API documents
 in both directions. Its explicit exceptions cover internal, version and docs routes.
 
-## Local results
+## Full verification after the host and path checks
+
+The clean Java 21 build passed the unit and integration executions. The
+repository's report checker found 1,780 distinct tests in 191 XML reports,
+with zero skips, failures or errors. The two Maven executions reported
+1,371 and 432 tests. They overlap by 23 cases. The total above counts each
+of those cases once. The new host tests use synthetic tenant domains and
+numeric addresses. The fourteen filter cases cover both exact exceptions
+and similar paths that still require a tenant.
+
+### Technical roles with a local identity provider
+
+The separate Keycloak run initially failed one of five tests. The wizard
+created agency 9128 successfully, then read it back and received HTTP 503
+instead of 200. Its test double only provided the basic tenant record.
+The current detail endpoint also requires the tenant policy projection.
+
+The wizard fixture now returns the existing configured projection for tenant
+7 only. The five real-token cases passed with unchanged assertions. The
+separate `AgencyAdminControlsServiceTest` still verifies that missing policy
+data produces an unavailable response. A second clean build ran the full
+1,780 tests again and produced the same application checksum. The 33 Python
+checks and 42 subtests passed again.
+
+The native test goal repackages the application with a test profile. The
+only changed JAR entry was `application.properties`, and the only changed
+property was `spring.profiles.active`. The Docker check uses the saved
+clean Maven package.
+
+### Paged directory lookup from the UserService
+
+The packaged UserService directory reader and its generated client called
+the local AgencyService runtime over loopback HTTP. Both the full list
+(205 agencies) and the active list (204) returned exactly the expected IDs
+in order across pages 1, 2 and 3. The active count needed one request.
+The same caller received no rows for a different tenant.
+
+```text
+Client JAR     90999bca07de4eaf11d1449044da94dfcaf94fb8d66ef57c410106c76f6ce591
+Provider JAR   584b4d83bcc30da80a0cc7fec38ae4d70d9ad4edead606b603a2bbfefec4270d
+Runtime image  sha256:69b621d95c5f3c289fdd744bc4188515793c39b540bd0bcf1fb41719512ac131
+```
+
+## Earlier focused results
 
 - The Java 21 package build passed. The repository's report guard counted
   1,358 tests in 138 reports with zero skips, failures or errors. The packaged
@@ -156,8 +204,10 @@ The package lifecycle and `./mvnw -B checkstyle:check@validate` use the project'
 `google_checks_light.xml` for production and test sources. Both passed with zero
 violations. The plugin configuration lives under the `validate` execution.
 The unqualified `./mvnw -B checkstyle:check` selects Checkstyle 9.3's
-`sun_checks.xml` and failed with 6,395 findings. The table compares Maven's
-report with direct runs of that ruleset on the same files at the base revision.
+`sun_checks.xml` and failed with 6,395 findings before the host and path
+changes. The table compares that earlier report with direct runs of the
+same ruleset at the base revision. The configured validation passed again
+after the host and path changes.
 The project rules and their enforcement remain unchanged.
 
 | Sun ruleset | Base | Candidate |

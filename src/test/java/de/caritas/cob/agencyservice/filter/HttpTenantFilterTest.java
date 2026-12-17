@@ -8,10 +8,13 @@ import de.caritas.cob.agencyservice.api.tenant.TenantResolverService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockHttpServletRequest;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -36,6 +39,45 @@ class HttpTenantFilterTest {
   @AfterEach
   void clearTenantContext() {
     TenantContext.clear();
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "/actuator/health",
+      "/actuator/health/readiness",
+      "/swagger-ui.html",
+      "/favicon.ico"
+  })
+  void skipsResolutionForKnownGlobalPathsUnderTheServletContext(String path) throws Exception {
+    var local = new MockHttpServletRequest("GET", "/service" + path);
+    local.setContextPath("/service");
+
+    httpTenantFilter.doFilterInternal(local, response, filterChain);
+
+    Mockito.verifyNoInteractions(tenantResolverService);
+    Mockito.verify(filterChain).doFilter(local, response);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {
+      "/actuator/healthy",
+      "/other/actuator/health",
+      "/swagger-ui.html/extra",
+      "/other/favicon.ico"
+  })
+  void requiresATenantForSimilarAndNestedPaths(String path) throws Exception {
+    var local = new MockHttpServletRequest("GET", "/service" + path);
+    local.setContextPath("/service");
+    Mockito.when(tenantResolverService.resolve(local)).thenReturn(11L);
+    Mockito.doAnswer(invocation -> {
+      assertThat(TenantContext.getCurrentTenant()).isEqualTo(11L);
+      return null;
+    }).when(filterChain).doFilter(local, response);
+
+    httpTenantFilter.doFilterInternal(local, response, filterChain);
+
+    Mockito.verify(filterChain).doFilter(local, response);
+    assertThat(TenantContext.getCurrentTenant()).isNull();
   }
 
   @Test
@@ -68,6 +110,22 @@ class HttpTenantFilterTest {
         .isSameAs(failure);
 
     Mockito.verifyNoInteractions(tenantResolverService);
+    assertThat(TenantContext.getCurrentTenant()).isNull();
+  }
+
+  @Test
+  void rejectsDeniedTenantResolutionBeforeDispatchAndClearsTheContext()
+      throws ServletException, IOException {
+    Mockito.when(request.getRequestURI()).thenReturn("/agencies/1");
+    Mockito.when(tenantResolverService.resolve(request)).thenAnswer(invocation -> {
+      TenantContext.setCurrentTenant(7L);
+      throw new org.springframework.security.access.AccessDeniedException("Invalid tenant host");
+    });
+
+    httpTenantFilter.doFilterInternal(request, response, filterChain);
+
+    Mockito.verify(response).setStatus(HttpServletResponse.SC_FORBIDDEN);
+    Mockito.verifyNoInteractions(filterChain);
     assertThat(TenantContext.getCurrentTenant()).isNull();
   }
 
