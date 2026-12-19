@@ -156,7 +156,6 @@ class AgencyTopicModeTest {
       "[{\"name\":\"A\",\"description\":\"Example\"}]",
       "[{\"id\":null,\"name\":\"A\",\"description\":\"Example\"}]",
       "[{\"id\":7,\"description\":\"Example\"}]",
-      "[{\"id\":7,\"name\":\"A\"}]",
       """
       [{"id":7,"name":"A","description":"Example"},
        {"id":7,"name":"B","description":"Example"}]

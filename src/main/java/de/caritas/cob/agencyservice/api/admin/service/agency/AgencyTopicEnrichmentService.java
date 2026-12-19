@@ -39,7 +39,10 @@ public class AgencyTopicEnrichmentService {
     return agency;
   }
 
-  /** Display enrichment is optional. A failed batch must not trigger per-tenant retries. */
+  /**
+   * Display enrichment is optional. A failed catalogue only costs the topics of its own tenants;
+   * the other agencies on the page keep theirs.
+   */
   public void enrichAgenciesWithTopics(List<Agency> agencies) {
     var linked = agencies.stream()
         .filter(agency -> agency.getAgencyTopics() != null && !agency.getAgencyTopics().isEmpty())
@@ -66,11 +69,44 @@ public class AgencyTopicEnrichmentService {
       tenantIds.forEach(id -> result.put(id, shared));
       return result;
     }
-    result.putAll(topicService.searchCatalogues(tenantIds));
-    tenantIds.stream().sorted(Comparator.nullsFirst(Long::compareTo))
-        .forEach(id -> result.computeIfAbsent(id,
-            key -> required ? topicsOfTenantForSearch(key) : topicsOfTenant(key)));
+    result.putAll(topicService.searchCatalogues(tenantIds, required));
+    var missing = tenantIds.stream().filter(id -> !result.containsKey(id))
+        .sorted(Comparator.nullsFirst(Long::compareTo)).toList();
+    if (required) {
+      missing.forEach(id -> result.put(id, topicsOfTenantForSearch(id)));
+      return result;
+    }
+    readPerTenant(missing, result);
     return result;
+  }
+
+  /**
+   * Best-effort per-tenant fallback. An invalid catalogue only empties its own tenant. The first
+   * transport or access failure means the owner is unavailable: the remaining tenants stay empty
+   * instead of each waiting for the same failure.
+   */
+  private void readPerTenant(List<Long> tenantIds,
+      Map<Long, List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>>
+          result) {
+    boolean ownerUnavailable = false;
+    for (int index = 0; index < tenantIds.size(); index++) {
+      Long id = tenantIds.get(index);
+      List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO> topics =
+          List.of();
+      if (!ownerUnavailable) {
+        try {
+          topics = topicsOfTenantForSearch(id);
+        } catch (IllegalStateException invalid) {
+          log.warn("Could not use the topics of tenant {} ({})", id,
+              invalid.getClass().getSimpleName());
+        } catch (RuntimeException failure) {
+          log.warn("Could not load the topics of tenant {} ({}); skipping {} more tenants", id,
+              failure.getClass().getSimpleName(), tenantIds.size() - index - 1);
+          ownerUnavailable = true;
+        }
+      }
+      result.put(id, topics);
+    }
   }
 
   /** Best effort: an unreachable ConsultingTypeService yields no topics instead of failing. */

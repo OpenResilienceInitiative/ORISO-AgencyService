@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Set;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.HttpHeaders;
@@ -33,6 +34,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class TopicService {
 
   private static final int CATALOGUE_BATCH_SIZE = 100;
@@ -77,12 +79,15 @@ public class TopicService {
     return response.getBody() == null ? null : validatedCatalogue(response.getBody());
   }
 
-  /** Validate before Spring can cache an ambiguous catalogue. Legacy status is optional. */
+  /**
+   * Validate before Spring can cache an ambiguous catalogue. Legacy status and the description are
+   * optional: a topic without a description is still a valid, nameable topic.
+   */
   private List<TopicDTO> validatedCatalogue(List<TopicDTO> topics) {
     Set<Long> seen = new HashSet<>();
     for (var topic : topics) {
       if (topic == null || topic.getId() == null || !seen.add(topic.getId())
-          || topic.getName() == null || topic.getDescription() == null) {
+          || topic.getName() == null) {
         throw new IllegalStateException("Topic owner returned an incomplete or duplicate topic");
       }
     }
@@ -91,9 +96,12 @@ public class TopicService {
 
   /**
    * Batch platform searches only. Entries absent from the returned map require a legacy GET /topic
-   * read. Only an unsupported route permits that fallback after an attempted batch.
+   * read. When {@code required}, only an unsupported route permits that fallback after an attempted
+   * batch and any other failure fails the caller. Otherwise (display enrichment) a failed batch only
+   * affects its own tenants and the remaining batches still resolve: an invalid batch leaves them
+   * absent for a per-tenant read, a denied or unreachable one leaves them without topics.
    */
-  public Map<Long, List<TopicDTO>> searchCatalogues(Set<Long> tenantIds) {
+  public Map<Long, List<TopicDTO>> searchCatalogues(Set<Long> tenantIds, boolean required) {
     if (!topicServiceApiControllerFactory.usesScopedEndpoint()
         || !Long.valueOf(0L).equals(TenantContext.getCurrentTenant())
         || !authenticatedUser.isPlatformAdmin() || authenticatedUser.isTechnicalUser()) {
@@ -121,19 +129,39 @@ public class TopicService {
         var headers = new HttpHeaders();
         tenantHeaderSupplier.addTenantHeader(headers);
         catalogues = validatedBatch(batch, client(headers).getTopicsByTenantIds(batch));
-      } catch (ResponseStatusException | RestClientResponseException failure) {
-        HttpStatusCode status = failure instanceof ResponseStatusException response
-            ? response.getStatusCode() : ((RestClientResponseException) failure).getStatusCode();
-        if (status.equals(HttpStatus.NOT_FOUND) || status.equals(HttpStatus.METHOD_NOT_ALLOWED)) {
+      } catch (RuntimeException failure) {
+        if (isUnsupportedRoute(failure)) {
           break;
         }
-        throw failure;
+        if (required) {
+          throw failure;
+        }
+        // Count and type only: the exception message may echo the owner's response body.
+        log.warn("Could not load a batch of {} topic catalogues ({})", batch.size(),
+            failure.getClass().getSimpleName());
+        if (!(failure instanceof IllegalStateException)) {
+          // Denied or unreachable: per-tenant reads would fail the same way. Not cached.
+          batch.forEach(id -> results.put(id, List.of()));
+        }
+        continue;
       }
       catalogues.forEach((id, topics) ->
           cache.put(new CatalogueKey(id, languageOrder), new Catalogue(topics)));
       results.putAll(catalogues);
     }
     return results;
+  }
+
+  private static boolean isUnsupportedRoute(RuntimeException failure) {
+    HttpStatusCode status;
+    if (failure instanceof ResponseStatusException response) {
+      status = response.getStatusCode();
+    } else if (failure instanceof RestClientResponseException response) {
+      status = response.getStatusCode();
+    } else {
+      return false;
+    }
+    return status.equals(HttpStatus.NOT_FOUND) || status.equals(HttpStatus.METHOD_NOT_ALLOWED);
   }
 
   private Map<Long, List<TopicDTO>> validatedBatch(List<Long> batch, List<TenantTopicsDTO> response) {

@@ -138,6 +138,7 @@ class AgencyAdminSearchHttpTest {
       """;
 
   @Autowired AgencyAdminSearchService search;
+  @Autowired AgencyTopicEnrichmentService enrichment;
   @Autowired SearchSql statements;
   @Autowired TopicService topics;
   @Autowired JdbcTemplate jdbc;
@@ -207,7 +208,6 @@ class AgencyAdminSearchHttpTest {
       """
       [{"id":1,"name":"South","active":false},{"id":1,"name":"South","active":true}]
       """,
-      "[{\"id\":1,\"active\":true}]",
       "[{\"name\":\"Missing tenant ID\",\"active\":true}]"})
   void ambiguousTenantAuthorityCannotMakeAnAgencyAppearActive(String body) {
     jdbc.update("delete from agency_topic where agency_id between 9001 and 9005");
@@ -389,6 +389,109 @@ class AgencyAdminSearchHttpTest {
     assertThat(search.searchAgencies("hilfe", 1, 5, null).getTotal()).isEqualTo(3);
     request.addHeader(HttpHeaders.ACCEPT_LANGUAGE, "en");
     assertThat(search.searchAgencies("help", 1, 5, null).getTotal()).isEqualTo(3);
+  }
+
+  @Test
+  void tenantWithoutANameOrTopicWithoutADescriptionStillSearches() {
+    tenants("[1,2]", """
+        [{"id":2,"name":null,"active":true},{"id":1,"name":"Träger Süd","active":true}]
+        """);
+    bulk("1,2").andRespond(withSuccess(TOPICS.replace("\"description\":\"Nord\"",
+        "\"description\":null"), APPLICATION_JSON));
+
+    var sort = new Sort().field(Sort.FieldEnum.ID).order(Sort.OrderEnum.DESC);
+    var result = search.searchAgencies("hafenhilfe", 1, 5, sort, true);
+
+    assertThat(result.getTotal()).isEqualTo(3);
+    var nord = result.getEmbedded().get(1).getEmbedded();
+    assertThat(nord.getId()).isEqualTo(9003L);
+    assertThat(nord.getTenantName()).isNull();
+    assertThat(nord.getTenantActive()).isTrue();
+    assertThat(nord.getTopics()).extracting("name", "description")
+        .containsExactly(org.assertj.core.groups.Tuple.tuple("Hafenhilfe", null));
+  }
+
+  @Test
+  void legacyTopicWithoutADescriptionIsKeptForTheListing() {
+    TenantContext.setCurrentTenant(1L);
+    when(user.isPlatformAdmin()).thenReturn(false);
+    single(1, "[{\"id\":501,\"name\":\"Hilfe\",\"description\":null}]");
+    var agencies = List.of(agency(1, 501));
+
+    enrichment.enrichAgenciesWithTopics(agencies);
+
+    assertThat(topicNames(agencies)).containsExactly("Hilfe");
+  }
+
+  @Test
+  void listingBatchesOneHundredTenantsPerCallAndReusesTheWarmCatalogues() {
+    var agencies = LongStream.rangeClosed(1, 101).mapToObj(id -> agency(id, 700)).toList();
+    bulk(range(1, 100)).andRespond(withSuccess(catalogues(1, 100), APPLICATION_JSON));
+    bulk("101").andRespond(withSuccess(catalogues(101, 101), APPLICATION_JSON));
+
+    enrichment.enrichAgenciesWithTopics(agencies);
+    var warm = LongStream.rangeClosed(1, 101).mapToObj(id -> agency(id, 700)).toList();
+    enrichment.enrichAgenciesWithTopics(warm);
+
+    assertThat(topicNames(agencies)).hasSize(101).containsOnly("Nachsorge");
+    assertThat(topicNames(warm)).hasSize(101).containsOnly("Nachsorge");
+  }
+
+  @Test
+  void aFailedListingBatchOnlyCostsItsOwnTenantsTheirTopics() {
+    // No per-tenant retries for an unreachable batch: they would fail the same way.
+    bulk(range(1, 100)).andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
+    bulk("101").andRespond(withSuccess(catalogues(101, 101), APPLICATION_JSON));
+
+    var agencies = LongStream.rangeClosed(1, 101).mapToObj(id -> agency(id, 700)).toList();
+    enrichment.enrichAgenciesWithTopics(agencies);
+
+    assertThat(agencies.getLast().getAgencyTopics().getFirst().getTopicData().getName())
+        .isEqualTo("Nachsorge");
+    assertThat(topicNames(agencies.subList(0, 100))).isEmpty();
+  }
+
+  @Test
+  void anInvalidListingBatchFallsBackPerTenantSoOtherAgenciesKeepTheirTopics() {
+    bulk("1,2").andRespond(withSuccess("""
+        [{"tenantId":1,"topics":[{"id":501,"name":"Broken"}]},
+         {"tenantId":2,"topics":[{"id":601,"name":"Hafenhilfe","status":"ACTIVE"}]}]
+        """, APPLICATION_JSON));
+    single(1, "[{\"id\":501,\"name\":\"A\"},{\"id\":501,\"name\":\"B\"}]");
+    single(2, "[{\"id\":601,\"name\":\"Hafenhilfe\",\"description\":\"Nord\"}]");
+
+    var agencies = List.of(agency(1, 501), agency(2, 601));
+    enrichment.enrichAgenciesWithTopics(agencies);
+
+    assertThat(topicNames(agencies.subList(0, 1))).isEmpty();
+    assertThat(topicNames(agencies.subList(1, 2))).containsExactly("Hafenhilfe");
+  }
+
+  private static Agency agency(long tenantId, long topicId) {
+    var agency = Agency.builder().id(20000 + tenantId).tenantId(tenantId).name("Centre")
+        .consultingTypeId(0).build();
+    var link = AgencyTopic.builder().agency(agency).topicId(topicId).build();
+    agency.setAgencyTopics(new ArrayList<>(List.of(link)));
+    return agency;
+  }
+
+  private static List<String> topicNames(List<Agency> agencies) {
+    return agencies.stream().flatMap(agency -> agency.getAgencyTopics().stream())
+        .map(AgencyTopic::getTopicData)
+        .filter(topic -> topic != null && topic.getName() != null)
+        .map(de.caritas.cob.agencyservice.api.model.TopicDTO::getName).toList();
+  }
+
+  private static String range(long first, long last) {
+    return LongStream.rangeClosed(first, last).mapToObj(Long::toString)
+        .collect(Collectors.joining(","));
+  }
+
+  private static String catalogues(long first, long last) {
+    return LongStream.rangeClosed(first, last).mapToObj(id -> "{\"tenantId\":" + id
+            + ",\"topics\":[{\"id\":700,\"name\":\"Nachsorge\",\"description\":\"Süd\","
+            + "\"status\":\"ACTIVE\"}]}")
+        .collect(Collectors.joining(",", "[", "]"));
   }
 
   private void tenants(String ids, String response) {

@@ -221,13 +221,16 @@ public class AgencyAdminSearchService {
           throw new IllegalStateException("Tenant owner returned no tenant ID");
         }
         if (tenantNames.containsKey(id)) {
-          // Unknown IDs may be absent. Returned rows carry both the name and current status.
-          if (tenant.getName() == null || tenantActivity.containsKey(id)) {
-            throw new IllegalStateException("Tenant owner returned an incomplete or duplicate tenant");
+          // Unknown IDs may be absent. A returned row carries the current status; a tenant
+          // without a name keeps an empty name and simply cannot match by name.
+          if (tenantActivity.containsKey(id)) {
+            throw new IllegalStateException("Tenant owner returned a duplicate tenant");
           }
-          tenantNames.put(id, Optional.of(tenant.getName()));
           tenantActivity.put(id, !TenantService.isUnavailable(tenant));
-          foldedTenants.put(id, AdminSearchText.fold(tenant.getName()));
+          if (tenant.getName() != null) {
+            tenantNames.put(id, Optional.of(tenant.getName()));
+            foldedTenants.put(id, AdminSearchText.fold(tenant.getName()));
+          }
         }
       });
     }
