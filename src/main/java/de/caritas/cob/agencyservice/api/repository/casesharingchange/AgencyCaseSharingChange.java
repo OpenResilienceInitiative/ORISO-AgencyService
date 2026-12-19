@@ -46,8 +46,21 @@ public class AgencyCaseSharingChange {
   @Column(name = "changed_by_user_id", updatable = false, length = 36)
   private String changedByUserId;
 
+  /**
+   * Legacy: the actor's login, written by rows before ORISO-Admin#1368. New rows leave it null and
+   * it is never read for the API, because a log must not show logins or e-mail addresses.
+   */
   @Column(name = "changed_by_name", updatable = false, length = 255)
   private String changedByName;
+
+  /** The actor's display name (ORISO-Admin#1368); null if unknown or written before it. */
+  @Column(name = "changed_by_display_name", updatable = false, length = 255)
+  private String changedByDisplayName;
+
+  /** Who acted (ORISO-Admin#1368); null for rows written before it was recorded. */
+  @Enumerated(EnumType.STRING)
+  @Column(name = "changed_by_kind", updatable = false, length = 16)
+  private AgencyCaseSharingChangeActorKind changedByKind;
 
   @Column(name = "previous_model", updatable = false, length = 32)
   private String previousModel;
@@ -61,13 +74,16 @@ public class AgencyCaseSharingChange {
 
   @Builder
   private AgencyCaseSharingChange(Long agencyId, Long tenantId, LocalDateTime changedAt,
-      String changedByUserId, String changedByName, AgencyCaseSharingMode previousModel,
+      String changedByUserId, String changedByName, String changedByDisplayName,
+      AgencyCaseSharingChangeActorKind changedByKind, AgencyCaseSharingMode previousModel,
       AgencyCaseSharingMode newModel, AgencyCaseSharingChangeSource source) {
     this.agencyId = agencyId;
     this.tenantId = tenantId;
     this.changedAt = changedAt;
     this.changedByUserId = changedByUserId;
     this.changedByName = changedByName;
+    this.changedByDisplayName = changedByDisplayName;
+    this.changedByKind = changedByKind;
     this.previousModel = previousModel == null ? null : previousModel.getValue();
     this.newModel = newModel.getValue();
     this.source = source;
