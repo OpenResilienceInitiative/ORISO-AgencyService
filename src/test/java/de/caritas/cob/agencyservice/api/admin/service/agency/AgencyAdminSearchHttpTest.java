@@ -453,6 +453,16 @@ class AgencyAdminSearchHttpTest {
   }
 
   @Test
+  void anUnavailableOwnerIsNotAskedForTheRemainingBatches() {
+    bulk(range(1, 100)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+    var agencies = LongStream.rangeClosed(1, 101).mapToObj(id -> agency(id, 700)).toList();
+    enrichment.enrichAgenciesWithTopics(agencies);
+
+    assertThat(topicNames(agencies)).isEmpty();
+  }
+
+  @Test
   void anInvalidListingBatchFallsBackPerTenantSoOtherAgenciesKeepTheirTopics() {
     bulk("1,2").andRespond(withSuccess("""
         [{"tenantId":1,"topics":[{"id":501,"name":"Broken"}]},
@@ -497,8 +507,9 @@ class AgencyAdminSearchHttpTest {
     server.verify();
     server.reset();
     bulk("1,2,3").andRespond(withStatus(HttpStatus.NOT_FOUND));
+    // A 500 can be one tenant's bad data; only 502/503/504 or no connection mean an outage.
     server.expect(requestTo("http://consulting/topic")).andExpect(header("tenantId", "1"))
-        .andRespond(withStatus(HttpStatus.NOT_FOUND));
+        .andRespond(withStatus(HttpStatus.INTERNAL_SERVER_ERROR));
     single(2, "[{\"id\":601,\"name\":\"Hafenhilfe\"}]");
     single(3, "[{\"id\":701,\"name\":\"Nachsorge\"}]");
 

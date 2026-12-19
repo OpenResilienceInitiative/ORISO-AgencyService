@@ -100,8 +100,8 @@ public class TopicService {
    * read. When {@code required}, only an unsupported route permits that fallback after an attempted
    * batch and any other failure fails the caller. Otherwise (display enrichment) a failed batch only
    * affects its own tenants and the remaining batches still resolve: an invalid or unreadable batch
-   * leaves them absent for a per-tenant read, a denied or unreachable one leaves them without
-   * topics.
+   * leaves them absent for a per-tenant read, a denied or failed one leaves them without topics,
+   * and an unreachable owner ends the batching for every remaining tenant.
    */
   public Map<Long, List<TopicDTO>> searchCatalogues(Set<Long> tenantIds, boolean required) {
     if (!topicServiceApiControllerFactory.usesScopedEndpoint()
@@ -125,7 +125,9 @@ public class TopicService {
     if (ids.size() < 2) {
       return results;
     }
-    for (var batch : Lists.partition(missing, CATALOGUE_BATCH_SIZE)) {
+    var batches = Lists.partition(missing, CATALOGUE_BATCH_SIZE);
+    for (int index = 0; index < batches.size(); index++) {
+      var batch = batches.get(index);
       Map<Long, List<TopicDTO>> catalogues;
       try {
         var headers = new HttpHeaders();
@@ -141,8 +143,14 @@ public class TopicService {
         // Count and type only: the exception message may echo the owner's response body.
         log.warn("Could not load a batch of {} topic catalogues ({})", batch.size(),
             failure.getClass().getSimpleName());
-        if (failure instanceof ResourceAccessException || statusOf(failure) != null) {
-          // Denied or unreachable: per-tenant reads would fail the same way. Not cached.
+        if (isOwnerUnreachable(failure)) {
+          // Later batches would wait for the same outage. Not cached.
+          batches.subList(index, batches.size())
+              .forEach(skipped -> skipped.forEach(id -> results.put(id, List.of())));
+          break;
+        }
+        if (statusOf(failure) != null) {
+          // Denied or failed: per-tenant reads would fail the same way. Not cached.
           batch.forEach(id -> results.put(id, List.of()));
         }
         continue;
@@ -160,10 +168,14 @@ public class TopicService {
         && (status.equals(HttpStatus.NOT_FOUND) || status.equals(HttpStatus.METHOD_NOT_ALLOWED));
   }
 
-  /** The owner cannot answer at all right now, so reads for other tenants would fail too. */
+  /**
+   * The owner cannot answer at all right now, so reads for other tenants would fail too. A plain 500
+   * may come from one tenant's data and does not count.
+   */
   public static boolean isOwnerUnreachable(RuntimeException failure) {
     HttpStatusCode status = statusOf(failure);
-    return failure instanceof ResourceAccessException || status != null && status.is5xxServerError();
+    return failure instanceof ResourceAccessException || status != null
+        && (status.value() == 502 || status.value() == 503 || status.value() == 504);
   }
 
   private static HttpStatusCode statusOf(RuntimeException failure) {

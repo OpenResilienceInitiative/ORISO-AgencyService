@@ -82,8 +82,8 @@ public class AgencyTopicEnrichmentService {
 
   /**
    * Best-effort per-tenant fallback. A rejected or invalid catalogue only empties its own tenant.
-   * A transport failure or 5xx means the owner is unavailable: the remaining tenants stay empty
-   * instead of each waiting for the same failure.
+   * A transport failure or 502/503/504 means the owner is unavailable: the remaining tenants stay
+   * empty instead of each waiting for the same failure.
    */
   private void readPerTenant(List<Long> tenantIds,
       Map<Long, List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>>
