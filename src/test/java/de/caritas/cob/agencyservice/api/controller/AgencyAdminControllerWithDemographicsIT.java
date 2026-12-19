@@ -46,7 +46,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest
 @ActiveProfiles("testing")
-@TestPropertySource(properties = {"feature.demographics.enabled=true", "feature.topics.enabled=false"})
+@TestPropertySource(properties = {"feature.demographics.enabled=true"})
 @AutoConfigureMockMvc(addFilters = false)
 @Transactional
 @Sql(scripts = "/database/AgencyDatabase.sql")
@@ -63,6 +63,10 @@ class AgencyAdminControllerWithDemographicsIT {
 
   @MockitoBean
   private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @Autowired
   private WebApplicationContext context;

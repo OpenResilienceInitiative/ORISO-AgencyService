@@ -41,7 +41,6 @@ import org.springframework.http.MediaType;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -50,7 +49,6 @@ import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest
 @ActiveProfiles("testing")
-@TestPropertySource(properties = "feature.topics.enabled=false")
 @AutoConfigureMockMvc(addFilters = false)
 @Transactional
 @Sql(scripts = "/database/AgencyDatabase.sql")
@@ -69,6 +67,10 @@ class AgencyAdminControllerIT {
 
   @MockitoBean
   private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @Autowired
   private WebApplicationContext context;

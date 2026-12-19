@@ -32,7 +32,6 @@ import org.springframework.test.context.jdbc.Sql;
 @TestPropertySource(
     properties = {
         "spring.profiles.active=testing",
-        "feature.topics.enabled=true",
         // Production runs multi-tenant, so this hits the @Primary tenant-support search.
         "multitenancy.enabled=true"})
 @AutoConfigureTestDatabase(replace = Replace.ANY)

@@ -35,7 +35,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest
-@TestPropertySource(properties = {"feature.demographics.enabled=true", "feature.topics.enabled=false"})
+@TestPropertySource(properties = {"feature.demographics.enabled=true"})
 @AutoConfigureMockMvc(addFilters = false)
 @ActiveProfiles("testing")
 @Transactional
@@ -61,6 +61,10 @@ class AgencyControllerWithDemographicsIT {
 
   @MockitoBean
   private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @Autowired
   private WebApplicationContext context;

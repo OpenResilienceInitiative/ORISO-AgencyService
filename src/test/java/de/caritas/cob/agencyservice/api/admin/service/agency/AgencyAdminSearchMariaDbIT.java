@@ -35,8 +35,7 @@ import org.testcontainers.mariadb.MariaDBContainer;
     "spring.liquibase.enabled=true",
     "spring.liquibase.contexts=seed",
     "spring.jpa.hibernate.ddl-auto=validate",
-    "multitenancy.enabled=false",
-    "feature.topics.enabled=false"})
+    "multitenancy.enabled=false"})
 class AgencyAdminSearchMariaDbIT {
   @Container
   static final MariaDBContainer MARIA_DB = new MariaDBContainer("mariadb:10.11.18")
@@ -54,6 +53,10 @@ class AgencyAdminSearchMariaDbIT {
   @MockitoBean private AuthenticatedUser user;
   @MockitoBean private TenantService tenantService;
   @MockitoBean private de.caritas.cob.agencyservice.api.service.TopicEnrichmentService enrichment;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @BeforeEach
   void fixtures() {

@@ -55,8 +55,7 @@ import org.springframework.web.client.RestClientException;
 @AutoConfigureMockMvc
 @AutoConfigureTestDatabase
 @TestPropertySource(properties = {
-    "spring.profiles.active=testing", "multitenancy.enabled=true", "spring.jpa.open-in-view=false",
-    "feature.topics.enabled=true", "feature.appointment.enabled=false"
+    "spring.profiles.active=testing", "multitenancy.enabled=true", "spring.jpa.open-in-view=false", "feature.appointment.enabled=false"
 })
 @Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, config =
     @org.springframework.test.context.jdbc.SqlConfig(transactionMode =

@@ -1,5 +1,7 @@
 package de.caritas.cob.agencyservice.api.admin.validation.validators;
 
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import de.caritas.cob.agencyservice.api.admin.service.UserAdminService;
 import de.caritas.cob.agencyservice.api.admin.validation.validators.annotation.UpdateAgencyValidator;
 import de.caritas.cob.agencyservice.api.admin.validation.validators.model.ValidateAgencyDTO;
@@ -10,6 +12,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
+@Order(Ordered.HIGHEST_PRECEDENCE + 1)
 @UpdateAgencyValidator
 @Slf4j
 public class AgencyUpdatePermissionValidator implements ConcreteAgencyValidator {

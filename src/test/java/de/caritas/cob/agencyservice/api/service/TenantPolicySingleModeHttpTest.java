@@ -91,35 +91,6 @@ class TenantPolicySingleModeHttpTest {
   }
 
   @Test
-  void topicCachingDoesNotCachePolicyBearingReads() {
-    server.expect(requestTo("http://tenant.test/tenant/public/id/7")).andRespond(withSuccess(
-        "{\"id\":7,\"settings\":{\"topicsInRegistrationEnabled\":true}}", MediaType.APPLICATION_JSON));
-    server.expect(requestTo("http://tenant.test/tenant/public/id/7")).andRespond(withSuccess(
-        "{\"id\":7,\"settings\":{\"topicsInRegistrationEnabled\":false}}", MediaType.APPLICATION_JSON));
-    server.expect(requestTo("http://tenant.test/tenant/public/id/7")).andRespond(withSuccess(
-        "{\"id\":7,\"settings\":{\"topicsInRegistrationEnabled\":true}}", MediaType.APPLICATION_JSON));
-    final var agencies = org.mockito.Mockito.mock(AgencyService.class, org.mockito.Mockito.CALLS_REAL_METHODS);
-    ReflectionTestUtils.setField(agencies, "tenantService", tenants);
-    ReflectionTestUtils.setField(agencies, "multitenancy", true);
-    de.caritas.cob.agencyservice.api.tenant.TenantContext.setCurrentTenant(7L);
-    Object first;
-    Object cached;
-    try {
-      first = ReflectionTestUtils.invokeMethod(agencies, "isTopicFeatureActivatedInRegistration");
-      cached = ReflectionTestUtils.invokeMethod(agencies, "isTopicFeatureActivatedInRegistration");
-    } finally {
-      de.caritas.cob.agencyservice.api.tenant.TenantContext.clear();
-    }
-    assertThat(first).isEqualTo(true);
-    assertThat(cached).isEqualTo(true);
-    assertThat(tenants.getRestrictedTenantDataByTenantId(7L).getSettings()
-        .getTopicsInRegistrationEnabled()).isFalse();
-    assertThat(tenants.getRestrictedTenantDataByTenantId(7L).getSettings()
-        .getTopicsInRegistrationEnabled()).isTrue();
-    server.verify();
-  }
-
-  @Test
   void nonPositiveIdsAndMultitenantAbsenceNeverResolveSingleTenant() {
     for (Long id : new Long[] {0L, -1L}) {
       assertThatThrownBy(() -> controls.getControls(id)).isInstanceOf(AccessDeniedException.class);

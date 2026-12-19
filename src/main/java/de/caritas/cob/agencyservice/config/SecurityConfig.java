@@ -143,6 +143,8 @@ public class SecurityConfig {
             // only used by logged-in clients; anonymous access must 401 here instead of NPE-500ing
             // in the request-scoped AuthenticatedUser bean.
             .requestMatchers("/agencies/topics", "/agencies/topics/").authenticated()
+            // Topic ids offered in registration (ORISO-Frontend#2926): public, read before login.
+            .requestMatchers(HttpMethod.GET, "/agencies/topics/available").permitAll()
             // Statistics names (ORISO-UserService#1666): must be authenticated before the
             // "/agencies/**" permitAll below; the method rule decides reader vs. platform admin.
             .requestMatchers("/agencies/statistics/names", "/agencies/statistics/names/")

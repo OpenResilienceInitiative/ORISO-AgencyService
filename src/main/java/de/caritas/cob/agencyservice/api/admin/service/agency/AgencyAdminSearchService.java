@@ -59,7 +59,7 @@ public class AgencyAdminSearchService {
 
   protected final @NonNull UserAdminService userAdminService;
 
-  @Autowired(required = false)
+  @Autowired
   private AgencyTopicEnrichmentService agencyTopicEnrichmentService;
 
   @Autowired(required = false)
@@ -69,9 +69,6 @@ public class AgencyAdminSearchService {
   private AgencyAvailabilityService availabilityService;
 
   private AgencyRepository agencyRepository;
-
-  @Value("${feature.topics.enabled}")
-  private boolean topicsFeatureEnabled;
 
   @Value("${multitenancy.enabled:false}")
   private boolean multitenancyEnabled;
@@ -129,12 +126,10 @@ public class AgencyAdminSearchService {
     }
 
     var agencies = queryResult.getResult();
-    if (topicsFeatureEnabled) {
-      if (withKeyword) {
-        agencyTopicEnrichmentService.enrichAgenciesWithResolvedTopics(agencies, topicsByTenant);
-      } else {
-        agencyTopicEnrichmentService.enrichAgenciesWithTopics(agencies);
-      }
+    if (withKeyword) {
+      agencyTopicEnrichmentService.enrichAgenciesWithResolvedTopics(agencies, topicsByTenant);
+    } else {
+      agencyTopicEnrichmentService.enrichAgenciesWithTopics(agencies);
     }
 
     Map<Long, AgencyStatusResponseDTO> availability = availabilityService != null
@@ -207,15 +202,10 @@ public class AgencyAdminSearchService {
         }
       });
     }
-    if (topicsFeatureEnabled) {
-      if (agencyTopicEnrichmentService == null) {
-        throw new IllegalStateException("Topic metadata is required for agency search");
-      }
-      tenantIds.forEach(id -> topics.put(id,
-          agencyTopicEnrichmentService.topicsOfTenantForSearch(id)));
-    }
+    tenantIds.forEach(id -> topics.put(id,
+        agencyTopicEnrichmentService.topicsOfTenantForSearch(id)));
     // Only scalar links, no collection fetch-join and no page-first filtering.
-    List<Object[]> links = topicsFeatureEnabled && !tenantByAgency.isEmpty()
+    List<Object[]> links = !tenantByAgency.isEmpty()
         ? em.createQuery("select t.agency.id, t.topicId from AgencyTopic t "
             + "where t.agency.id in :agencyIds", Object[].class)
             .setParameter("agencyIds", tenantByAgency.keySet()).getResultList() : List.of();

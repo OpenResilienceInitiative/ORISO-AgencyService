@@ -47,8 +47,7 @@ import org.testcontainers.mariadb.MariaDBContainer;
     "spring.liquibase.contexts=seed",
     "spring.jpa.hibernate.ddl-auto=validate",
     "multitenancy.enabled=false",
-    "feature.multitenancy.with.single.domain.enabled=false",
-    "feature.topics.enabled=false"})
+    "feature.multitenancy.with.single.domain.enabled=false"})
 class AgencyLegalPresenceMariaDbIT {
 
   private static final long AGENCY_ID = 980001L;
@@ -103,6 +102,10 @@ class AgencyLegalPresenceMariaDbIT {
   @MockitoBean private ConsultingTypeManager consulting;
   @MockitoBean private TenantService tenants;
   @MockitoBean private TopicEnrichmentService topicEnrichment;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @ParameterizedTest
   @ValueSource(ints = {1, 12})

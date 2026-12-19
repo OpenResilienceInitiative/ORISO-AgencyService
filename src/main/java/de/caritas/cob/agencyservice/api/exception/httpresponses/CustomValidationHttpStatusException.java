@@ -17,12 +17,24 @@ public abstract class CustomValidationHttpStatusException extends RuntimeExcepti
   private final Consumer<Exception> loggingMethod;
   private final HttpStatusExceptionReason httpStatusExceptionReason;
   private final HttpStatus httpStatus;
+  /** The request field to point at, when it depends on the request; else the reason's own. */
+  private final String field;
 
   CustomValidationHttpStatusException(HttpStatusExceptionReason httpStatusExceptionReason) {
     super();
     this.loggingMethod = LogService::logWarning;
     this.httpStatusExceptionReason = httpStatusExceptionReason;
     this.httpStatus = BAD_REQUEST;
+    this.field = null;
+  }
+
+  CustomValidationHttpStatusException(HttpStatusExceptionReason httpStatusExceptionReason,
+      String field) {
+    super();
+    this.loggingMethod = LogService::logWarning;
+    this.httpStatusExceptionReason = httpStatusExceptionReason;
+    this.httpStatus = BAD_REQUEST;
+    this.field = field;
   }
 
   CustomValidationHttpStatusException(HttpStatusExceptionReason httpStatusExceptionReason,
@@ -31,6 +43,7 @@ public abstract class CustomValidationHttpStatusException extends RuntimeExcepti
     this.loggingMethod = LogService::logWarning;
     this.httpStatusExceptionReason = httpStatusExceptionReason;
     this.httpStatus = httpStatus;
+    this.field = null;
   }
 
   /**

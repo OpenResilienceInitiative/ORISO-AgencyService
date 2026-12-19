@@ -1,5 +1,6 @@
 package de.caritas.cob.agencyservice.api.admin.service;
 
+import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_CONTAINS_NO_TOPICS;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_DEFAULT_AGENCY;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_TEAM_AGENCY;
 import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.TEAM_AGENCY;
@@ -8,6 +9,8 @@ import static java.util.Objects.nonNull;
 import static org.apache.commons.lang3.Validate.notNull;
 
 import com.google.common.base.Joiner;
+import de.caritas.cob.agencyservice.api.admin.validation.validators.AgencyOfflineStatusValidator;
+import de.caritas.cob.agencyservice.api.exception.httpresponses.InvalidOfflineStatusException;
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminFullResponseDTOBuilder;
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySettingsService;
 import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdAllocationService;
@@ -102,15 +105,12 @@ public class AgencyAdminService {
   private final @NonNull OneTopicPerAgencyPolicy oneTopicPerAgencyPolicy;
   private final @NonNull AgencyCaseSharingChangeRecorder caseSharingChangeRecorder;
 
-  @Autowired(required = false)
+  @Autowired
   private AgencyTopicEnrichmentService agencyTopicEnrichmentService;
 
   @Autowired(required = false)
   private DemographicsConverter demographicsConverter;
 
-
-  @Value("${feature.topics.enabled}")
-  private boolean featureTopicsEnabled;
 
   @Value("${feature.demographics.enabled}")
   private boolean featureDemographicsEnabled;
@@ -123,7 +123,7 @@ public class AgencyAdminService {
    */
   public AgencyAdminFullResponseDTO findAgency(Long agencyId) {
     var agency = findAgencyById(agencyId);
-    enrichWithAgencyTopicsIfTopicFeatureEnabled(agency);
+    agencyTopicEnrichmentService.enrichAgencyWithTopics(agency);
     return buildAgencyAdminFullResponse(agency);
   }
 
@@ -146,12 +146,6 @@ public class AgencyAdminService {
       response.getEmbedded().setSettings(
           agencyAdminControlsService.enrichSettingsWithAgencyAdminControls(
               settings, agency.getTenantId(), agency.isTeamAgency()));
-    }
-  }
-
-  private void enrichWithAgencyTopicsIfTopicFeatureEnabled(Agency agency) {
-    if (featureTopicsEnabled) {
-      agencyTopicEnrichmentService.enrichAgencyWithTopics(agency);
     }
   }
 
@@ -199,7 +193,7 @@ public class AgencyAdminService {
         ? saveWithReservationGuard(agency)
         : saveWithReservedId(agency, agencyDTO.getReservedAgencyId(), agencyDTO.getReservationToken());
     agencyService.provisionMatrixCredentials(savedAgency);
-    enrichWithAgencyTopicsIfTopicFeatureEnabled(savedAgency);
+    agencyTopicEnrichmentService.enrichAgencyWithTopics(savedAgency);
     this.appointmentService.syncAgencyDataToAppointmentService(savedAgency);
     return new AgencyAdminFullResponseDTOBuilder(savedAgency)
         .fromAgency();
@@ -330,12 +324,10 @@ public class AgencyAdminService {
     agencyToCreate.setSettings(
         agencySettingsService.withNewAgencyDefaults(agencyToCreate.getSettings()));
 
-    if (featureTopicsEnabled) {
-      List<AgencyTopic> agencyTopics = agencyTopicMergeService.getMergedTopics(agencyToCreate,
-          agencyDTO.getTopicIds());
-      oneTopicPerAgencyPolicy.check(List.of(), topicIdsOf(agencyTopics));
-      agencyToCreate.setAgencyTopics(agencyTopics);
-    }
+    List<AgencyTopic> agencyTopics = agencyTopicMergeService.getMergedTopics(agencyToCreate,
+        agencyDTO.getTopicIds());
+    oneTopicPerAgencyPolicy.check(List.of(), topicIdsOf(agencyTopics));
+    agencyToCreate.setAgencyTopics(agencyTopics);
 
     convertCounsellingRelations(agencyDTO, agencyToCreate);
     return agencyToCreate;
@@ -384,6 +376,7 @@ public class AgencyAdminService {
     // Validation/OSIV may have loaded this entity before another request changed its status.
     // Acquire a fresh snapshot before merging metadata; a lock alone leaves managed fields stale.
     entityManager.refresh(agency, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+    assertActiveAgencyKeepsATopic(agency, updateAgencyDTO);
     agencyAdminControlsService.assertSettingsUpdateAllowed(
         agencySettingsService.toSettings(agency.getSettings()), updateAgencyDTO.getSettings(), agency.getTenantId());
     // Read the stored wording before the merge overwrites it: what makes an agency-level save a
@@ -396,7 +389,7 @@ public class AgencyAdminService {
     final var storedTeamAgency = agency.isTeamAgency();
     var updatedAgency = agencyRepository.save(mergeAgencies(agency, updateAgencyDTO));
     alignTeamAgencyWithOwnCaseSharingMode(updatedAgency, storedCaseSharingMode);
-    enrichWithAgencyTopicsIfTopicFeatureEnabled(updatedAgency);
+    agencyTopicEnrichmentService.enrichAgencyWithTopics(updatedAgency);
     this.appointmentService.syncAgencyDataToAppointmentService(updatedAgency);
     agencyRepository.flush();
     recordAgencyLegalTextVersions(updatedAgency, storedDpp, storedConsent, storedImprint);
@@ -406,6 +399,23 @@ public class AgencyAdminService {
         ownCaseSharingMode(updatedAgency.getSettings()), updatedAgency.isTeamAgency(),
         AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
     return buildAgencyAdminFullResponse(updatedAgency);
+  }
+
+  /**
+   * The validator ran before the row lock, so a status change committed in between could make
+   * its verdict stale (e.g. topicIds=[] racing an activation). Re-check the topic rule against the
+   * refreshed status and the current topics while the lock is held.
+   */
+  private void assertActiveAgencyKeepsATopic(Agency lockedAgency,
+      UpdateAgencyDTO updateAgencyDTO) {
+    var storedTopicIds = agencyTopicRepository.findAllByAgencyId(lockedAgency.getId()).stream()
+        .map(AgencyTopic::getTopicId).toList();
+    AgencyOfflineStatusValidator.topicRuleViolation(lockedAgency.isOffline(),
+            resolveOfflineForUpdate(lockedAgency, updateAgencyDTO), storedTopicIds,
+            updateAgencyDTO.getTopicIds())
+        .ifPresent(field -> {
+          throw new InvalidOfflineStatusException(AGENCY_CONTAINS_NO_TOPICS, field);
+        });
   }
 
   /**
@@ -612,19 +622,13 @@ public class AgencyAdminService {
     var agencyToUpdate = agencyBuilder.build();
     convertCounsellingRelations(updateAgencyDTO, agencyToUpdate);
 
-    if (featureTopicsEnabled) {
-      // Use getMergedTopicsForUpdate so that an update which does not carry topicIds (null) keeps
-      // the existing links instead of wiping them; an explicitly empty list still clears them.
-      var existingAgencyTopics = agencyTopicRepository.findAllByAgencyId(agency.getId());
-      List<AgencyTopic> agencyTopics = agencyTopicMergeService.getMergedTopicsForUpdate(
-          agencyToUpdate, existingAgencyTopics, updateAgencyDTO.getTopicIds());
-      oneTopicPerAgencyPolicy.check(topicIdsOf(existingAgencyTopics), topicIdsOf(agencyTopics));
-      agencyToUpdate.setAgencyTopics(agencyTopics);
-    } else {
-      // If the Topic feature is not enabled, Hibernate use an empty PersistentBag,
-      // and we have to consider this and pass it for merging.
-      agencyToUpdate.setAgencyTopics(agency.getAgencyTopics());
-    }
+    // Use getMergedTopicsForUpdate so that an update which does not carry topicIds (null) keeps
+    // the existing links instead of wiping them; an explicitly empty list still clears them.
+    var existingAgencyTopics = agencyTopicRepository.findAllByAgencyId(agency.getId());
+    List<AgencyTopic> agencyTopics = agencyTopicMergeService.getMergedTopicsForUpdate(
+        agencyToUpdate, existingAgencyTopics, updateAgencyDTO.getTopicIds());
+    oneTopicPerAgencyPolicy.check(topicIdsOf(existingAgencyTopics), topicIdsOf(agencyTopics));
+    agencyToUpdate.setAgencyTopics(agencyTopics);
 
     agencyToUpdate.setTenantId(agency.getTenantId());
     return agencyToUpdate;

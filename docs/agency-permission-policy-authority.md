@@ -13,9 +13,9 @@ An inherited requirement is enforced even when an older agency row has no tenant
 - Zero and negative stored IDs are not legacy absence. Missing tenant context in multitenant
   mode is denied. A missing/malformed single-tenant authority or provider outage returns the
   fixed settings-unavailable response; it never permits raw agency overrides.
-- Topic registration is not a cascaded permission. Only its Boolean value for an explicit
-  tenant uses the existing tenant cache, under `topics-registration:<id>`. The cache configuration
-  and its expiry are unchanged; single-tenant and main-subdomain topic routing are unchanged.
+- Topics are always on (decision of 11 Dec 2026, ORISO-Frontend#2926). The public agency search
+  no longer reads a tenant topic-registration setting, so there is no `topics-registration:<id>`
+  tenant cache entry any more: a search with a topic filters by it, one without does not.
 - Policy lookup diagnostics record only the exception class and HTTP status (when present).
   The public 503 has no upstream cause; neither provider body nor exception message is logged.
 

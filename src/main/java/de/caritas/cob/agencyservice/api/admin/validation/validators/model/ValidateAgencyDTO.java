@@ -2,6 +2,7 @@ package de.caritas.cob.agencyservice.api.admin.validation.validators.model;
 
 import de.caritas.cob.agencyservice.api.model.DataProtectionDTO;
 import de.caritas.cob.agencyservice.api.model.DemographicsDTO;
+import java.util.List;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
@@ -23,5 +24,8 @@ public class ValidateAgencyDTO {
   private DemographicsDTO demographicsDTO;
 
   private DataProtectionDTO dataProtectionDTO;
+
+  /** Topic ids the request assigns; {@code null} keeps the stored topics. */
+  private List<Long> topicIds;
 
 }

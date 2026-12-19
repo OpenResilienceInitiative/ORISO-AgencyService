@@ -250,7 +250,7 @@ class AgencyAdminSearchTenantSupportServiceTest {
     doReturn(searchResult)
         .when(spyService)
         .searchAgenciesWithoutKeywordFilter(eq(entityManager), any(AgencyAdminSearch.class));
-    setField(spyService, "topicsFeatureEnabled", false);
+    setField(spyService, "agencyTopicEnrichmentService", mock(AgencyTopicEnrichmentService.class));
 
     AgencyAdminSearchResultDTO result = spyService.searchAgencies("", 1, 10, new Sort());
 

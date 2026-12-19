@@ -136,7 +136,7 @@ public class ApiResponseEntityExceptionHandler extends ResponseEntityExceptionHa
 
     return handleExceptionInternal(
         ex,
-        ValidationErrorResponse.from(ex.getHttpStatusExceptionReason()),
+        ValidationErrorResponse.from(ex),
         new CustomHttpHeader(ex.getHttpStatusExceptionReason()).buildHeader(),
         HttpStatus.BAD_REQUEST,
         request);

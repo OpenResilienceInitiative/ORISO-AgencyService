@@ -44,14 +44,19 @@ import org.springframework.web.client.RestClientException;
 @AutoConfigureMockMvc
 @AutoConfigureTestDatabase
 @TestPropertySource(properties = {
-    "spring.profiles.active=testing", "multitenancy.enabled=true",
-    "feature.topics.enabled=true", "feature.appointment.enabled=false"
+    "spring.profiles.active=testing", "multitenancy.enabled=true", "feature.appointment.enabled=false"
 })
-@Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, config =
+// Agency 883 gets a topic: an agency can only be activated with at least one topic.
+@Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements =
+    AgencyStatusHttpIT.TOPIC_OF_883, config =
     @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
         org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
 @Transactional
 public class AgencyStatusHttpIT {
+
+  static final String TOPIC_OF_883 = "INSERT INTO AGENCY_TOPIC (ID, AGENCY_ID, TOPIC_ID, "
+      + "CREATE_DATE, UPDATE_DATE) VALUES (8830, 883, 1, '2026-12-11 10:00:00', "
+      + "'2026-12-11 10:00:00')";
 
   @Autowired private MockMvc mvc;
   @Autowired private org.springframework.transaction.PlatformTransactionManager transactionManager;
@@ -197,6 +202,91 @@ public class AgencyStatusHttpIT {
     mvc.perform(update(883L, false)).andExpect(status().isBadRequest());
     mvc.perform(read(883L)).andExpect(status().isOk())
         .andExpect(jsonPath("$._embedded.offline").value(true));
+  }
+
+  @Test
+  @Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements =
+      "UPDATE agency SET is_offline=1 WHERE id=883", config =
+      @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
+          org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
+  public void activationWithoutTopicIsRefusedWithNoTopicsReason() throws Exception {
+    mvc.perform(update(883L, false)).andExpect(status().isBadRequest())
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+            .header().string("X-Reason", "AGENCY_CONTAINS_NO_TOPICS"))
+        .andExpect(jsonPath("$.field").value("offline"))
+        .andExpect(jsonPath("$.message")
+            .value("An active counselling centre needs at least one topic."));
+    mvc.perform(read(883L)).andExpect(status().isOk())
+        .andExpect(jsonPath("$._embedded.offline").value(true));
+  }
+
+  @Test
+  public void pausedAgencyWithTopicCanBeActivatedAgain() throws Exception {
+    mvc.perform(update(883L, true)).andExpect(status().isOk());
+    mvc.perform(update(883L, false)).andExpect(status().isOk())
+        .andExpect(jsonPath("$.active").value(true));
+  }
+
+  @Autowired
+  private de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository
+      agencyTopicRepository;
+
+  private java.util.List<Long> topicIdsOf883() {
+    return agencyTopicRepository.findAllByAgencyId(883L).stream()
+        .map(de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic::getTopicId)
+        .toList();
+  }
+
+  /** The agency as the Admin reads it, minus status fields, edited like a metadata save. */
+  private MockHttpServletRequestBuilder metadataUpdate(
+      java.util.function.Consumer<com.fasterxml.jackson.databind.node.ObjectNode> edit)
+      throws Exception {
+    authenticate("agency-admin", 1L);
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var json = (com.fasterxml.jackson.databind.node.ObjectNode) mapper.readTree(
+        mvc.perform(read(883L)).andExpect(status().isOk()).andReturn()
+            .getResponse().getContentAsString()).path("_embedded");
+    json.remove(List.of("offline", "active", "ownActive", "tenantActive", "restrictions"));
+    edit.accept(json);
+    return put("/agencyadmin/agencies/883")
+        .header("Authorization", "Bearer test-token").header("tenantId", "1")
+        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(json));
+  }
+
+  @Test
+  public void metadataSaveWithoutTopicIdsKeepsTheTopicsOfAnActiveAgency() throws Exception {
+    mvc.perform(metadataUpdate(json -> json.remove("topicIds"))).andExpect(status().isOk());
+    org.assertj.core.api.Assertions.assertThat(topicIdsOf883()).containsExactly(1L);
+  }
+
+  @Test
+  @Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements = {
+      AgencyStatusHttpIT.TOPIC_OF_883, "UPDATE agency SET is_offline=1 WHERE id=883"}, config =
+      @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
+          org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
+  public void metadataSaveWithoutTopicIdsKeepsTheTopicsOfAPausedAgency() throws Exception {
+    mvc.perform(metadataUpdate(json -> json.remove("topicIds"))).andExpect(status().isOk());
+    org.assertj.core.api.Assertions.assertThat(topicIdsOf883()).containsExactly(1L);
+  }
+
+  @Test
+  @Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements = {
+      AgencyStatusHttpIT.TOPIC_OF_883, "UPDATE agency SET is_offline=1 WHERE id=883"}, config =
+      @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
+          org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
+  public void anEmptyTopicListClearsTheTopicsOfAPausedAgency() throws Exception {
+    mvc.perform(metadataUpdate(json -> json.putArray("topicIds"))).andExpect(status().isOk());
+    org.assertj.core.api.Assertions.assertThat(topicIdsOf883()).isEmpty();
+  }
+
+  @Test
+  public void anEmptyTopicListIsRefusedForAnActiveAgency() throws Exception {
+    mvc.perform(metadataUpdate(json -> json.putArray("topicIds")))
+        .andExpect(status().isBadRequest())
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+            .header().string("X-Reason", "AGENCY_CONTAINS_NO_TOPICS"))
+        .andExpect(jsonPath("$.field").value("topicIds"));
+    org.assertj.core.api.Assertions.assertThat(topicIdsOf883()).containsExactly(1L);
   }
 
   @Test
