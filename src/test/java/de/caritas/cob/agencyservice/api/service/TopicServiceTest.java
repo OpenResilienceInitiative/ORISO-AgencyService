@@ -21,7 +21,9 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.cache.CacheManager;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.test.util.ReflectionTestUtils;
 
 /**
@@ -61,6 +63,9 @@ class TopicServiceTest {
   @Mock
   AuthenticatedUser authenticatedUser;
 
+  @Mock
+  CacheManager cacheManager;
+
   @Spy
   TenantHeaderSupplier tenantHeaderSupplier;
 
@@ -81,19 +86,19 @@ class TopicServiceTest {
 
   @Test
   void getAllTopics_Should_ReturnTopicListFromDownstreamApiUnchanged() {
-    var downstreamTopics = List.of(new TopicDTO().id(1L).name("addiction"),
-        new TopicDTO().id(2L).name("debt"));
-    when(topicControllerApi.getAllTopics()).thenReturn(downstreamTopics);
+    var downstreamTopics = List.of(new TopicDTO().id(1L).name("addiction").description("Support"),
+        new TopicDTO().id(2L).name("debt").description("Advice"));
+    when(topicControllerApi.getAllTopicsWithHttpInfo()).thenReturn(ResponseEntity.ok(downstreamTopics));
 
     var result = topicService.getAllTopics();
 
     assertThat(result).isEqualTo(downstreamTopics);
-    verify(topicControllerApi).getAllTopics();
+    verify(topicControllerApi).getAllTopicsWithHttpInfo();
   }
 
   @Test
   void getAllTopics_Should_ReturnEmptyList_When_DownstreamReturnsEmpty() {
-    when(topicControllerApi.getAllTopics()).thenReturn(List.of());
+    when(topicControllerApi.getAllTopicsWithHttpInfo()).thenReturn(ResponseEntity.ok(List.of()));
 
     var result = topicService.getAllTopics();
 
@@ -102,7 +107,7 @@ class TopicServiceTest {
 
   @Test
   void getAllTopics_Should_AddKeycloakBearerToken_ToApiClientDefaultHeaders() {
-    when(topicControllerApi.getAllTopics()).thenReturn(List.of());
+    when(topicControllerApi.getAllTopicsWithHttpInfo()).thenReturn(ResponseEntity.ok(List.of()));
 
     topicService.getAllTopics();
 
@@ -114,7 +119,7 @@ class TopicServiceTest {
   void getAllTopics_Should_AddTenantHeader_When_MultitenancyEnabled() {
     TenantContext.setCurrentTenant(1L);
     ReflectionTestUtils.setField(tenantHeaderSupplier, "multitenancy", true);
-    when(topicControllerApi.getAllTopics()).thenReturn(List.of());
+    when(topicControllerApi.getAllTopicsWithHttpInfo()).thenReturn(ResponseEntity.ok(List.of()));
 
     topicService.getAllTopics();
 
@@ -125,7 +130,7 @@ class TopicServiceTest {
   void getAllTopics_Should_NotAddTenantHeader_When_MultitenancyDisabled() {
     TenantContext.setCurrentTenant(1L);
     ReflectionTestUtils.setField(tenantHeaderSupplier, "multitenancy", false);
-    when(topicControllerApi.getAllTopics()).thenReturn(List.of());
+    when(topicControllerApi.getAllTopicsWithHttpInfo()).thenReturn(ResponseEntity.ok(List.of()));
 
     topicService.getAllTopics();
 
@@ -133,14 +138,13 @@ class TopicServiceTest {
   }
 
   /**
-   * {@link SecurityHeaderSupplier} is injected into {@link TopicService} but never used in
-   * {@code addDefaultHeaders()} — this call uses the Keycloak bearer token directly, not the CSRF
-   * header set. This test documents that the dependency is dead so a future cleanup that removes it
-   * has a guard proving no behaviour change. See the cleanup note on issue #75.
+   * {@link TopicService} sets the Keycloak bearer token directly. Keep the CSRF header and
+   * cookie pair from {@link SecurityHeaderSupplier} out of these internal GET requests.
+   * See the cleanup note on issue #75.
    */
   @Test
   void getAllTopics_Should_NotUseSecurityHeaderSupplier() {
-    when(topicControllerApi.getAllTopics()).thenReturn(List.of());
+    when(topicControllerApi.getAllTopicsWithHttpInfo()).thenReturn(ResponseEntity.ok(List.of()));
 
     topicService.getAllTopics();
 

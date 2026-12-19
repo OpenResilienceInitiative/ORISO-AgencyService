@@ -3,17 +3,14 @@ package de.caritas.cob.agencyservice.filter;
 import de.caritas.cob.agencyservice.api.tenant.TenantContext;
 import de.caritas.cob.agencyservice.api.tenant.TenantResolverService;
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
+import java.util.Set;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -24,31 +21,25 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 @ConditionalOnExpression("${multitenancy.enabled:true}")
 @RequiredArgsConstructor
-@Slf4j
 public class HttpTenantFilter extends OncePerRequestFilter {
 
+  private static final Set<String> GLOBAL_PATHS = Set.of(
+      "/actuator/health", "/swagger-ui.html", "/favicon.ico");
+
   private final TenantResolverService tenantResolverService;
-
-  private static final String[] TENANCY_FILTER_WHITELIST =
-      new String[] {"/actuator/health", "/actuator/health/**", "/swagger-ui.html", "/favicon.ico"};
-
-  private final DefaultRequiresTenantFilterMatcher requiresTenantFilterMatcher =
-      new DefaultRequiresTenantFilterMatcher();
 
   @Override
   protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
       FilterChain filterChain) throws ServletException, IOException {
     TenantContext.clear();
     try {
-      if (requiresTenantFilterMatcher.matches(request)) {
-        log.debug("Trying to resolve tenant for request coming from URI {}", request.getRequestURI());
-        Long tenantId = tenantResolverService.resolve(request);
-        log.debug("Setting current tenant context to: " + tenantId);
-        TenantContext.setCurrentTenant(tenantId);
-      } else {
-        log.debug(
-            "Skipping tenant filter for request: {} as it belongs to a tenancy whitelist.",
-            request.getRequestURI());
+      if (!isGlobalPath(request)) {
+        try {
+          TenantContext.setCurrentTenant(tenantResolverService.resolve(request));
+        } catch (AccessDeniedException denied) {
+          response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+          return;
+        }
       }
       filterChain.doFilter(request, response);
     } finally {
@@ -56,17 +47,16 @@ public class HttpTenantFilter extends OncePerRequestFilter {
     }
   }
 
-  class DefaultRequiresTenantFilterMatcher implements RequestMatcher {
-    @Override
-    public boolean matches(HttpServletRequest request) {
-
-      List<String> tenantWhitelist = new ArrayList<>(Arrays.asList(TENANCY_FILTER_WHITELIST));
-      return !belongsToWhitelist(request, tenantWhitelist);
+  private static boolean isGlobalPath(HttpServletRequest request) {
+    // A nested path or a similarly named route still needs a tenant.
+    String path = request.getRequestURI();
+    String context = request.getContextPath();
+    if (context != null && !context.isEmpty()) {
+      if (!path.startsWith(context + "/")) {
+        return false;
+      }
+      path = path.substring(context.length());
     }
-
-    private boolean belongsToWhitelist(HttpServletRequest request, List<String> tenantWhitelist) {
-      return tenantWhitelist.stream()
-          .anyMatch(request.getRequestURI().toLowerCase()::contains);
-    }
+    return GLOBAL_PATHS.contains(path) || path.startsWith("/actuator/health/");
   }
 }

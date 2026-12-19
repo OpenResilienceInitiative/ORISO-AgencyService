@@ -82,7 +82,7 @@ public class SearchResultLinkBuilder implements HalLinkBuilder {
    * @return the generated {@link SearchResultLinks}
    */
   public SearchResultLinks buildSearchResultLinks() {
-    ensureNonNullPaginationParams();
+    normalizePaginationParams();
     return new SearchResultLinks()
         .self(buildSelfLink())
         .next(buildNextLink())
@@ -90,8 +90,9 @@ public class SearchResultLinkBuilder implements HalLinkBuilder {
         .search(buildSearchLink());
   }
 
-  private void ensureNonNullPaginationParams() {
-    this.page = nonNull(this.page) ? this.page : DEFAULT_PAGE;
+  private void normalizePaginationParams() {
+    // The query treats a non-positive page as page one. Its next link must go to page two.
+    this.page = nonNull(this.page) && this.page > 0 ? this.page : DEFAULT_PAGE;
     this.perPage = nonNull(this.perPage) ? this.perPage : DEFAULT_PER_PAGE;
   }
 
@@ -110,7 +111,8 @@ public class SearchResultLinkBuilder implements HalLinkBuilder {
   }
 
   private boolean hasNextPage() {
-    return nonNull(this.totalResults) && this.page * this.perPage < this.totalResults;
+    return this.perPage > 0 && nonNull(this.totalResults) && this.page < Integer.MAX_VALUE
+        && (long) this.page * this.perPage < this.totalResults;
   }
 
   private HalLink buildPreviousLink() {
@@ -119,7 +121,7 @@ public class SearchResultLinkBuilder implements HalLinkBuilder {
   }
 
   private boolean hasPreviousPage() {
-    return this.page > 1;
+    return this.perPage > 0 && this.page > 1;
   }
 
   private HalLink buildSearchLink() {

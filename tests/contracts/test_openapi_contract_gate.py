@@ -12,6 +12,16 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class OpenApiContractGateTest(unittest.TestCase):
+    def test_agency_admin_references_leave_the_type_to_the_target_schema(self):
+        # OpenAPI 3.0 ignores siblings of a reference. Redeclaring the type also
+        # makes the generator report an illegal schema in providers and clients.
+        spec = yaml.safe_load((ROOT / "api/agencyadminservice.yaml").read_text())
+        for model, schema in spec["components"]["schemas"].items():
+            for field, definition in schema.get("properties", {}).items():
+                if "$ref" in definition:
+                    with self.subTest(model=model, field=field):
+                        self.assertNotIn("type", definition)
+
     def test_consumer_gate_propagates_oasdiff_failure(self):
         gate = ROOT / "scripts/contracts/verify-consumer-contract.sh"
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -74,6 +84,36 @@ class OpenApiContractGateTest(unittest.TestCase):
                 self.assertEqual("string", schemas[schema_name]["type"])
                 self.assertNotIn("format", schemas[schema_name])
 
+    def test_scoped_search_consumes_a_bounded_authenticated_topic_projection(self):
+        contract = yaml.safe_load((ROOT / "services/topicservice.yaml").read_text())
+        self.assertIn("/topic/batch/tenants", contract["paths"])
+        operation = contract["paths"]["/topic/batch/tenants"]["get"]
+        self.assertEqual([{"bearerAuth": []}], operation["security"])
+        ids, = operation["parameters"]
+        self.assertEqual(("tenantIds", "query", True, False),
+                         (ids["name"], ids["in"], ids["required"], ids["explode"]))
+        self.assertEqual((1, 100, 1),
+                         (ids["schema"]["minItems"], ids["schema"]["maxItems"],
+                          ids["schema"]["items"]["minimum"]))
+        schemas = contract["components"]["schemas"]
+        response = operation["responses"]["200"]["content"]["application/json"]["schema"]
+        tenant = schemas[response["items"]["$ref"].split("/")[-1]]
+        self.assertEqual({"tenantId", "topics"}, set(tenant["required"]))
+        topic = schemas[tenant["properties"]["topics"]["items"]["$ref"].split("/")[-1]]
+        self.assertEqual(
+            {"id", "name", "description", "internalIdentifier", "status"},
+            set(topic["properties"]),
+        )
+
+    def test_statistics_names_only_describe_the_authorized_minimal_projection(self):
+        contract = yaml.safe_load((ROOT / "api/agencyservice.yaml").read_text())
+        self.assertIn("/agencies/statistics/names", contract["paths"])
+        operation = contract["paths"]["/agencies/statistics/names"]["get"]
+        self.assertEqual([{"Bearer": []}], operation["security"])
+        response = operation["responses"][200]["content"]["application/json"]["schema"]
+        name = contract["components"]["schemas"][response["items"]["$ref"].split("/")[-1]]
+        self.assertEqual({"id", "name", "tenantId"}, set(name["properties"]))
+
     def test_pull_request_uses_coordinated_provider_commits(self):
         # What has to hold is the shape, not one particular commit: on a pull
         # request each coordinated provider is checked out at an immutable
@@ -85,7 +125,11 @@ class OpenApiContractGateTest(unittest.TestCase):
         # nothing about the contracts — the failure this test exists to catch.
         workflow = (ROOT / ".github/workflows/openapi-contracts.yml").read_text()
 
-        for provider in ("ORISO-TenantService", "ORISO-UserService"):
+        for provider in (
+            "ORISO-TenantService",
+            "ORISO-UserService",
+            "ORISO-ConsultingTypeService",
+        ):
             with self.subTest(provider=provider):
                 match = re.search(
                     r"repository: OpenResilienceInitiative/"

@@ -46,6 +46,52 @@ paths:
           description: UNAUTHORIZED - no/invalid Keycloak token
         '500':
           description: INTERNAL SERVER ERROR - server encountered unexpected condition
+  /topic/batch/tenants:
+    get:
+      tags:
+        - topic-controller
+      summary: 'Get localized topic catalogues for an agency search'
+      description: >-
+        Requires a platform administrator (realm role tenant-admin and token tenant 0)
+        in resolved tenant context 0 with multitenancy enabled. Task identities and
+        tokens with the technical role are excluded even if they also carry tenant-admin.
+        Returns one catalogue per distinct requested tenant in request order,
+        including empty catalogues.
+        Active and inactive topics use the same language selection as GET /topic.
+        Single-domain deployments use the shared GET /topic catalogue instead.
+      operationId: getTopicsByTenantIds
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: tenantIds
+          in: query
+          required: true
+          description: Comma-separated, distinct positive tenant IDs.
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 100
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+      responses:
+        '200':
+          description: Requested catalogues with topics in ascending ID order.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TenantTopicsDTO'
+        '400':
+          description: Supply between 1 and 100 distinct positive tenant IDs.
+        '401':
+          description: A valid bearer token is required.
+        '403':
+          description: The identity or the effective tenant context does not allow this lookup.
   /topic/{id}:
     summary: Represents a topic
     description: This resource represents an individual topic in a system.
@@ -208,7 +254,38 @@ paths:
         '500':
           description: INTERNAL SERVER ERROR - server encountered unexpected condition
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
+    TenantTopicsDTO:
+      type: object
+      required: [tenantId, topics]
+      properties:
+        tenantId:
+          type: integer
+          format: int64
+        topics:
+          type: array
+          items:
+            $ref: '#/components/schemas/TenantTopicDTO'
+    TenantTopicDTO:
+      type: object
+      required: [id, name, description, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        description:
+          type: string
+        internalIdentifier:
+          type: string
+        status:
+          type: string
     TitlesDTO:
       type: object
       properties:
