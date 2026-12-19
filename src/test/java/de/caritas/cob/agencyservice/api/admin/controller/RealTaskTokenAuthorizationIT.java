@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.caritas.cob.agencyservice.api.repository.agencyidreservation.AgencyIdReservationRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
+import de.caritas.cob.agencyservice.testHelper.TenantPolicyFixture;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -17,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -211,6 +213,8 @@ class RealTaskTokenAuthorizationIT {
 
   @Test
   void actualWizardCreatesOnlyOwnedTargetAndContactReaderCannotReadMatrix() throws Exception {
+    when(tenantService.getRestrictedTenantDataForPermissionPolicies(7L))
+        .thenReturn(TenantPolicyFixture.projection(7L, Map.of()));
     when(types.getExtendedConsultingTypeResponseDTO(org.mockito.ArgumentMatchers.anyInt()))
         .thenReturn(
             de.caritas.cob.agencyservice.testHelper.TestConstants.CONSULTING_TYPE_SETTINGS_AIDS);

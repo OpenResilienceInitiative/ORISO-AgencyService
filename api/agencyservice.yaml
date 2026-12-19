@@ -143,6 +143,30 @@ paths:
           description: FORBIDDEN - no/invalid CSRF token
         500:
           description: INTERNAL SERVER ERROR - server encountered unexpected condition
+  /agencies/statistics/names:
+    get:
+      tags:
+        - agency-controller
+      summary: 'List the names of non-deleted agencies for platform statistics'
+      description: >-
+        Includes all tenants. Requires a platform administrator or statistics reader
+        with token tenant 0. Technical identities are excluded.
+      operationId: getAgencyStatisticsNames
+      security:
+        - Bearer: []
+      responses:
+        200:
+          description: Agency names ordered by name and ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AgencyStatisticsNameDTO'
+        401:
+          description: Authentication required
+        403:
+          description: The caller cannot read platform statistics names
   /agencies/topics:
     get:
       tags:
@@ -296,6 +320,19 @@ paths:
 
 components:
   schemas:
+    AgencyStatisticsNameDTO:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        tenantId:
+          type: integer
+          format: int64
+          nullable: true
     AgencyMatchRequestDTO:
       type: object
       required:

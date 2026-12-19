@@ -35,7 +35,11 @@ import org.springframework.test.context.jdbc.Sql;
         // Production runs multi-tenant, so this hits the @Primary tenant-support search.
         "multitenancy.enabled=true"})
 @AutoConfigureTestDatabase(replace = Replace.ANY)
-@Sql(scripts = {"/database/AgencyDatabase.sql", "/database/AgencyPickerSearch.sql"})
+@Sql(scripts = "/database/AgencyDatabase.sql", executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
+@Sql("/database/AgencyPickerSearch.sql")
+@Sql(executionPhase = Sql.ExecutionPhase.AFTER_TEST_METHOD, statements = {
+    "delete from agency_topic where agency_id between 9001 and 9005",
+    "delete from agency where id between 9001 and 9005"})
 class AgencyAdminSearchPickerIT {
 
   private static final long OWN_TENANT = 1L;
@@ -320,6 +324,46 @@ class AgencyAdminSearchPickerIT {
   }
 
   @Test
+  void restrictedScopeIsConsistentAcrossCandidatesResultsAndCountButRefreshedNextSearch() {
+    actAsAgencyAdminOf(9001L);
+    when(userAdminService.getAdminUserAgencyIds("agency-admin-id"))
+        .thenReturn(List.of(9001L), List.of(9002L), List.of());
+
+    var first = agencyAdminSearchService.searchAgencies("zebrafink", 1, 1, byName());
+    assertThat(ids(first.getEmbedded())).containsExactly(9001L);
+    assertThat(first.getTotal()).isOne();
+    var second = agencyAdminSearchService.searchAgencies("", 1, 1, byName());
+    assertThat(ids(second.getEmbedded())).containsExactly(9002L);
+    assertThat(second.getTotal()).isOne();
+    assertThat(search("zebrafink", false)).isEmpty();
+    org.mockito.Mockito.verify(userAdminService, org.mockito.Mockito.times(3))
+        .getAdminUserAgencyIds("agency-admin-id");
+  }
+
+  @Test
+  void keywordSearchReusesFreshTenantBatchForStatusAndRefreshesItNextRequest() {
+    actAsAgencyAdminOf(9001L);
+    when(tenantService.getRestrictedTenantDataByTenantIds(List.of(OWN_TENANT)))
+        .thenReturn(List.of(new RestrictedTenantDTO().id(1L).name("Träger").active(false)),
+            List.of(new RestrictedTenantDTO().id(1L).name("Träger").active(true)));
+
+    var paused = search("träger", false).getFirst().getEmbedded();
+    assertThat(paused.getTenantActive()).isFalse();
+    assertThat(paused.getRestrictions()).contains("tenant_inactive");
+    assertThat(search("träger", false).getFirst().getEmbedded().getTenantActive()).isTrue();
+    org.mockito.Mockito.verify(tenantService, org.mockito.Mockito.never())
+        .isTenantInactive(OWN_TENANT);
+  }
+
+  @Test
+  void keywordSearchDoesNotNeedTopicMetadataForScopedAgenciesWithoutLinks() {
+    actAsAgencyAdminOf(9002L);
+    jdbc.update("delete from agency_topic where agency_id = 9002");
+    when(topicService.getAllTopics()).thenThrow(new IllegalStateException("owner unavailable"));
+    assertThat(ids(search("träger zebrafink", false))).containsExactly(9002L);
+  }
+
+  @Test
   void search_Should_KeepMetadataRequestsWithinRestrictedAgencyScope() {
     actAsAgencyAdminOf(9002L);
     assertThat(ids(search("träger", false))).containsExactly(9002L);
@@ -414,6 +458,6 @@ class AgencyAdminSearchPickerIT {
   }
 
   private static TopicDTO topic(Long id, String name) {
-    return new TopicDTO().id(id).name(name);
+    return new TopicDTO().id(id).name(name).description("Advice");
   }
 }

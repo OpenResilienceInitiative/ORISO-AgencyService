@@ -6,9 +6,11 @@ import de.caritas.cob.agencyservice.api.repository.agency.Agency;
 import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
 import de.caritas.cob.agencyservice.api.service.TopicService;
 import de.caritas.cob.agencyservice.api.tenant.TenantContext;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +28,9 @@ public class AgencyTopicEnrichmentService {
   @Value("${multitenancy.enabled:false}")
   private boolean multitenancy;
 
+  @Value("${feature.multitenancy.with.single.domain.enabled:false}")
+  private boolean singleDomain;
+
   /** Topics are per tenant: resolve them in the agency's tenant, not the caller's. */
   public Agency enrichAgencyWithTopics(Agency agency) {
     log.debug("Enriching agency with topics");
@@ -34,22 +39,71 @@ public class AgencyTopicEnrichmentService {
     return agency;
   }
 
-  /** Enriches a page of agencies, looking up the topics once per tenant. */
+  /**
+   * Display enrichment is optional. A failed catalogue only costs the topics of its own tenants;
+   * the other agencies on the page keep theirs.
+   */
   public void enrichAgenciesWithTopics(List<Agency> agencies) {
-    Map<Long, Map<Long, TopicDTO>> topicsByTenant = new HashMap<>();
-    Map<Long, TopicDTO> topicsWithoutTenant = null;
-    for (Agency agency : agencies) {
-      Map<Long, TopicDTO> availableTopics;
-      if (agency.getTenantId() == null) {
-        if (topicsWithoutTenant == null) {
-          topicsWithoutTenant = toTopicMap(topicsOfTenant(null));
+    var linked = agencies.stream()
+        .filter(agency -> agency.getAgencyTopics() != null && !agency.getAgencyTopics().isEmpty())
+        .map(Agency::getTenantId).collect(Collectors.toSet());
+    Map<Long, List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>> topics;
+    try {
+      topics = catalogues(linked, false);
+    } catch (RuntimeException exception) {
+      log.warn("Could not load topic catalogues ({})", exception.getClass().getSimpleName());
+      return;
+    }
+    enrichAgenciesWithResolvedTopics(agencies, topics);
+  }
+
+  Map<Long, List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>>
+      catalogues(Set<Long> tenantIds, boolean required) {
+    Map<Long, List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>>
+        result = new HashMap<>();
+    if (tenantIds.isEmpty()) {
+      return result;
+    }
+    if (!multitenancy || singleDomain) {
+      var shared = required ? topicsOfTenantForSearch(null) : topicsOfTenant(null);
+      tenantIds.forEach(id -> result.put(id, shared));
+      return result;
+    }
+    result.putAll(topicService.searchCatalogues(tenantIds, required));
+    var missing = tenantIds.stream().filter(id -> !result.containsKey(id))
+        .sorted(Comparator.nullsFirst(Long::compareTo)).toList();
+    if (required) {
+      missing.forEach(id -> result.put(id, topicsOfTenantForSearch(id)));
+      return result;
+    }
+    readPerTenant(missing, result);
+    return result;
+  }
+
+  /**
+   * Best-effort per-tenant fallback. A rejected or invalid catalogue only empties its own tenant.
+   * A transport failure or 502/503/504 means the owner is unavailable: the remaining tenants stay
+   * empty instead of each waiting for the same failure.
+   */
+  private void readPerTenant(List<Long> tenantIds,
+      Map<Long, List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>>
+          result) {
+    boolean ownerUnavailable = false;
+    for (int index = 0; index < tenantIds.size(); index++) {
+      Long id = tenantIds.get(index);
+      List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO> topics =
+          List.of();
+      if (!ownerUnavailable) {
+        try {
+          topics = topicsOfTenantForSearch(id);
+        } catch (RuntimeException failure) {
+          ownerUnavailable = TopicService.isOwnerUnreachable(failure);
+          log.warn("Could not load the topics of tenant {} ({}){}", id,
+              failure.getClass().getSimpleName(), ownerUnavailable
+                  ? "; skipping " + (tenantIds.size() - index - 1) + " more tenants" : "");
         }
-        availableTopics = topicsWithoutTenant;
-      } else {
-        availableTopics = topicsByTenant.computeIfAbsent(
-            agency.getTenantId(), tenantId -> toTopicMap(topicsOfTenant(tenantId)));
       }
-      enrichAgency(agency, availableTopics);
+      result.put(id, topics);
     }
   }
 
@@ -59,7 +113,8 @@ public class AgencyTopicEnrichmentService {
     try {
       return topicsOfTenantForSearch(tenantId);
     } catch (RuntimeException exception) {
-      log.warn("Could not load the topics of tenant {}", tenantId, exception);
+      log.warn("Could not load the topics of tenant {} ({})", tenantId,
+          exception.getClass().getSimpleName());
       return List.of();
     }
   }
@@ -67,7 +122,8 @@ public class AgencyTopicEnrichmentService {
   /** Required filtering metadata: transport failures must fail the entire search. */
   public List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>
       topicsOfTenantForSearch(Long tenantId) {
-    var topics = !multitenancy || tenantId == null
+    // Helm disables multitenancy for ConsultingTypeService in single-domain mode.
+    var topics = !multitenancy || singleDomain || tenantId == null
         || tenantId.equals(TenantContext.getCurrentTenant())
         ? topicService.getAllTopics() : topicService.getAllTopicsOfTenant(tenantId);
     if (topics == null) {
@@ -79,7 +135,9 @@ public class AgencyTopicEnrichmentService {
   /** Reuses the same complete catalog that determined matching before paging. */
   public void enrichAgenciesWithResolvedTopics(List<Agency> agencies,
       Map<Long, List<de.caritas.cob.agencyservice.topicservice.generated.web.model.TopicDTO>> topics) {
-    agencies.forEach(agency -> enrichAgency(agency, toTopicMap(topics.get(agency.getTenantId()))));
+    Map<Long, Map<Long, TopicDTO>> available = new HashMap<>();
+    agencies.forEach(agency -> enrichAgency(agency, available.computeIfAbsent(
+        agency.getTenantId(), tenantId -> toTopicMap(topics.get(tenantId)))));
   }
 
   private void enrichAgency(Agency agency, Map<Long, TopicDTO> availableTopics) {

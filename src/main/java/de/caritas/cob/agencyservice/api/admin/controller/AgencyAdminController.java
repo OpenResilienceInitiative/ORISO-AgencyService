@@ -98,6 +98,8 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @Slf4j
 public class AgencyAdminController implements AgencyadminApi {
+  private static final int MAX_SEARCH_PAGE_SIZE = 10_000;
+
   @org.springframework.beans.factory.annotation.Autowired
   private de.caritas.cob.agencyservice.config.security.TaskServiceIdentity taskIdentity;
 
@@ -162,6 +164,10 @@ public class AgencyAdminController implements AgencyadminApi {
   @Override
   public ResponseEntity<AgencyAdminSearchResultDTO> searchAgencies(
       Integer page, Integer perPage, String q, Boolean excludeDeleted, Long tenantId, Sort sort) {
+
+    if (perPage != null && perPage > MAX_SEARCH_PAGE_SIZE) {
+      return ResponseEntity.badRequest().build();
+    }
 
     var agencyAdminSearchResultDTO =
         this.agencyAdminSearchService.searchAgencies(
