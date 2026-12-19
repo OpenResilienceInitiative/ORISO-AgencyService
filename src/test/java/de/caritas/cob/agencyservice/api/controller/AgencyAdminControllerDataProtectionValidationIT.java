@@ -56,8 +56,7 @@ import org.springframework.web.context.WebApplicationContext;
  */
 @SpringBootTest
 @ActiveProfiles("testing")
-@TestPropertySource(properties = {"feature.topics.enabled=false",
-    "agency.department.require-dpo-contact=true"})
+@TestPropertySource(properties = {"agency.department.require-dpo-contact=true"})
 @AutoConfigureMockMvc(addFilters = false)
 @Transactional
 @Sql(scripts = "/database/AgencyDatabase.sql")
@@ -78,6 +77,10 @@ class AgencyAdminControllerDataProtectionValidationIT {
 
   @MockitoBean
   private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
 
   @MockitoBean
   private AuthenticatedUser authenticatedUser;

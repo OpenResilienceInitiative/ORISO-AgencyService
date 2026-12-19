@@ -36,8 +36,7 @@ import org.springframework.transaction.annotation.Transactional;
 @AutoConfigureTestDatabase
 @TestPropertySource(properties = {
     "spring.profiles.active=testing",
-    "multitenancy.enabled=true",
-    "feature.topics.enabled=true"
+    "multitenancy.enabled=true"
 })
 @Sql({"/database/AgencyDatabase.sql", "/setTenants.sql"})
 @Transactional

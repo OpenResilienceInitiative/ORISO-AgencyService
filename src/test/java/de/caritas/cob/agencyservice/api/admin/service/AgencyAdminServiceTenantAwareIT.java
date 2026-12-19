@@ -46,7 +46,6 @@ import org.springframework.transaction.annotation.Transactional;
 @AutoConfigureTestDatabase(replace = Replace.ANY)
 @DirtiesContext(classMode = ClassMode.BEFORE_CLASS)
 @TestPropertySource(properties = "multitenancy.enabled=true")
-@TestPropertySource(properties = "feature.topics.enabled=true")
 @Transactional
 // AgencyDatabase.sql first: setTenants.sql only UPDATEs agency rows, so without the seed it
 // silently updated nothing and every lookup in the base fixture failed (#204).

@@ -39,8 +39,7 @@ import org.testcontainers.mariadb.MariaDBContainer;
     "spring.liquibase.enabled=true",
     "spring.liquibase.contexts=seed",
     "spring.jpa.hibernate.ddl-auto=validate",
-    "multitenancy.enabled=false",
-    "feature.topics.enabled=true"})
+    "multitenancy.enabled=false"})
 class AgencyAdminSearchMariaDbIT {
   @Container
   static final MariaDBContainer MARIA_DB = new MariaDBContainer("mariadb:10.11.18")

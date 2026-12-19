@@ -49,7 +49,7 @@ class AgencyTopicModeTest {
   private final ApplicationContextRunner context = new ApplicationContextRunner()
       .withUserConfiguration(CacheConfig.class, AgencyTopicEnrichmentService.class,
           TopicService.class, TopicServiceApiControllerFactory.class, TenantHeaderSupplier.class)
-      .withPropertyValues("multitenancy.enabled=true", "feature.topics.enabled=true",
+      .withPropertyValues("multitenancy.enabled=true",
           "consulting.type.service.api.url=http://legacy")
       .withBean(RestTemplate.class, RestTemplate::new)
       .withBean(SecurityHeaderSupplier.class, () -> mock(SecurityHeaderSupplier.class))

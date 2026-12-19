@@ -62,7 +62,7 @@ public class AgencyAdminSearchService {
 
   protected final @NonNull UserAdminService userAdminService;
 
-  @Autowired(required = false)
+  @Autowired
   private AgencyTopicEnrichmentService agencyTopicEnrichmentService;
 
   @Autowired(required = false)
@@ -72,9 +72,6 @@ public class AgencyAdminSearchService {
   private AgencyAvailabilityService availabilityService;
 
   private AgencyRepository agencyRepository;
-
-  @Value("${feature.topics.enabled}")
-  private boolean topicsFeatureEnabled;
 
   @Value("${multitenancy.enabled:false}")
   private boolean multitenancyEnabled;
@@ -134,12 +131,10 @@ public class AgencyAdminSearchService {
     }
 
     var agencies = queryResult.getResult();
-    if (topicsFeatureEnabled) {
-      if (withKeyword) {
-        agencyTopicEnrichmentService.enrichAgenciesWithResolvedTopics(agencies, topicsByTenant);
-      } else {
-        agencyTopicEnrichmentService.enrichAgenciesWithTopics(agencies);
-      }
+    if (withKeyword) {
+      agencyTopicEnrichmentService.enrichAgenciesWithResolvedTopics(agencies, topicsByTenant);
+    } else {
+      agencyTopicEnrichmentService.enrichAgenciesWithTopics(agencies);
     }
 
     Map<Long, AgencyStatusResponseDTO> availability = !withKeyword && availabilityService != null
@@ -199,8 +194,7 @@ public class AgencyAdminSearchService {
     var query = cb.createTupleQuery();
     var root = query.from(Agency.class);
     // Include tenants without links for tenant-name matching. Repeated links collapse in the DB.
-    Expression<Long> topicId = topicsFeatureEnabled
-        ? root.join("agencyTopics", JoinType.LEFT).get("topicId") : cb.nullLiteral(Long.class);
+    Expression<Long> topicId = root.join("agencyTopics", JoinType.LEFT).get("topicId");
     query.select(cb.tuple(root.get(TENANT_ID_SEARCH_FIELD), topicId)).distinct(true)
         .where(agenciesWithoutKeywordFilterPredicates(search, cb, root));
     Map<Long, Set<Long>> linkedTopics = new HashMap<>();
@@ -239,9 +233,6 @@ public class AgencyAdminSearchService {
     }
     Map<Long, Map<Long, String>> foldedTopics = new HashMap<>();
     if (!linkedTopics.isEmpty()) {
-      if (agencyTopicEnrichmentService == null) {
-        throw new IllegalStateException("Topic metadata is required for agency search");
-      }
       topics.putAll(agencyTopicEnrichmentService.catalogues(linkedTopics.keySet(), true));
       topics.forEach((tenant, catalogue) -> {
         var linked = linkedTopics.get(tenant);

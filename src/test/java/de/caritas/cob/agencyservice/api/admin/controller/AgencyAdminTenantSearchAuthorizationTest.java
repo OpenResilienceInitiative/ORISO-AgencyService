@@ -68,7 +68,6 @@ import org.springframework.web.server.ResponseStatusException;
     "spring.profiles.active=testing",
     "multitenancy.enabled=true",
     "feature.multitenancy.with.single.domain.enabled=true",
-    "feature.topics.enabled=false",
     "management.tracing.sampling.probability=1.0"
 })
 @Sql(scripts = {"/database/AgencyDatabase.sql", "/database/AgencyPickerSearch.sql"})
@@ -84,6 +83,10 @@ class AgencyAdminTenantSearchAuthorizationTest {
   @MockitoBean private JwtDecoder jwtDecoder;
   @MockitoBean private TenantService tenantService;
   @MockitoBean private TopicEnrichmentService topicEnrichmentService;
+
+  /** Topics are always on; keep the topic catalogue local instead of calling the owner. */
+  @MockitoBean
+  private de.caritas.cob.agencyservice.api.service.TopicService topicService;
   @MockitoBean private UserAdminService userAdminService;
   @MockitoBean private AppointmentService appointmentService;
   @MockitoBean private DeletionAuditReporter deletionAuditReporter;

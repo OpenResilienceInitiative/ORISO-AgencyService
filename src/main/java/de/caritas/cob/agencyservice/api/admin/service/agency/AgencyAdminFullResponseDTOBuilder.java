@@ -173,7 +173,23 @@ public class AgencyAdminFullResponseDTOBuilder {
   }
 
   private List<TopicDTO> getTopics(List<AgencyTopic> agencyTopics) {
-    return agencyTopics.stream().map(AgencyTopic::getTopicData).collect(Collectors.toList());
+    return agencyTopics.stream().map(AgencyAdminFullResponseDTOBuilder::topicOf)
+        .collect(Collectors.toList());
+  }
+
+  /**
+   * A topic that could not be enriched (the topic owner was unreachable or no longer knows it)
+   * still carries its id, so an Admin that echoes the topic ids back cannot drop it unseen.
+   */
+  private static TopicDTO topicOf(AgencyTopic agencyTopic) {
+    var topicData = agencyTopic.getTopicData();
+    if (topicData == null) {
+      return new TopicDTO().id(agencyTopic.getTopicId());
+    }
+    if (topicData.getId() == null) {
+      topicData.setId(agencyTopic.getTopicId());
+    }
+    return topicData;
   }
 
   private AgencyLinks createAgencyLinks() {

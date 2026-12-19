@@ -2,13 +2,13 @@ package de.caritas.cob.agencyservice.api.service;
 
 import de.caritas.cob.agencyservice.api.service.legal.LegalTextInheritanceResolver;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencySettingsService;
 import de.caritas.cob.agencyservice.api.admin.service.agency.DemographicsConverter;
 import de.caritas.cob.agencyservice.api.admin.service.agencyadmincontrol.AgencyAdminControlsService;
 import de.caritas.cob.agencyservice.api.exception.MissingConsultingTypeException;
-import de.caritas.cob.agencyservice.api.exception.httpresponses.BadRequestException;
 import de.caritas.cob.agencyservice.api.manager.consultingtype.ConsultingTypeManager;
 import de.caritas.cob.agencyservice.api.repository.agency.AgencyRepository;
 import de.caritas.cob.agencyservice.api.service.matrix.AgencyMatrixPasswordCipher;
@@ -81,39 +81,33 @@ public class AgencyServiceTenantAwareTest {
 
   @After
   public void tearDown() {
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", false);
     ReflectionTestUtils.setField(agencyService, "multitenancy", false);
     TenantContext.clear();
   }
 
-  @Test(expected = BadRequestException.class)
-  public void getAgencies_Should_throwBadRequestException_When_topicIdNotProvidedAndFeatureEnabled()
+  @Test
+  public void getAgencies_Should_searchWithoutTopic_When_topicIdNotProvided()
       throws MissingConsultingTypeException {
     // given
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", true);
     ExtendedConsultingTypeResponseDTO dto = new ExtendedConsultingTypeResponseDTO().registration(
         new RegistrationDTO().minPostcodeSize(5));
     when(consultingTypeManager.getConsultingTypeSettings(1)).thenReturn(dto);
-    when(tenantService.isTopicsInRegistrationEnabled(TENANT_ID)).thenReturn(true);
 
     // when
     this.agencyService.getAgencies(Optional.of("12123"), 1, Optional.empty());
 
     // then
-    verify(agencyRepository).searchWithTopic("12123", 5, 1, 2, null,
-        null, null,
-        TENANT_ID);
+    verify(agencyRepository).searchWithoutTopic("12123", 5, 1, null, null, null, TENANT_ID);
+    verifyNoInteractions(tenantService);
   }
 
   @Test
-  public void getAgencies_Should_searchByTopicId_When_topicIdProvidedAndFeatureEnabled()
+  public void getAgencies_Should_searchByTopicId_When_topicIdProvided()
       throws MissingConsultingTypeException {
     // given
-    ReflectionTestUtils.setField(agencyService, "topicsFeatureEnabled", true);
     ExtendedConsultingTypeResponseDTO dto = new ExtendedConsultingTypeResponseDTO().registration(
         new RegistrationDTO().minPostcodeSize(5));
     when(consultingTypeManager.getConsultingTypeSettings(1)).thenReturn(dto);
-    when(tenantService.isTopicsInRegistrationEnabled(TENANT_ID)).thenReturn(true);
 
     // when
     this.agencyService.getAgencies(Optional.of("12123"), 1, Optional.of(2), Optional.empty(), Optional.empty(), Optional.empty());
@@ -122,5 +116,6 @@ public class AgencyServiceTenantAwareTest {
     verify(agencyRepository).searchWithTopic("12123", 5, 1, 2, null,
         null, null,
         TENANT_ID);
+    verifyNoInteractions(tenantService);
   }
 }

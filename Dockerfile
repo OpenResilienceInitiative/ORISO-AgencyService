@@ -12,8 +12,9 @@ RUN rm -f /usr/bin/pebble
 # (Ubuntu USN-8996-1). Disable APT retries during the upgrade because the old
 # APT is vulnerable when it retries downloads. The glibc packages need the fix
 # for CVE-2026-136270 (2.43-2ubuntu2.8), same gate failure as
-# ORISO-UserService#1894 and ORISO-TenantService#434.
-# On Ubuntu 26.04, shadow ships login.defs and passwd (CVE-2026-150246).
+# ORISO-UserService#1894 and ORISO-TenantService#434. The shadow packages
+# (login.defs, passwd) need the fix for CVE-2026-150246 (1:4.17.4-2ubuntu3.2),
+# same as ORISO-UserService#1962.
 RUN apt-get -o Acquire::Retries=0 update \
     && apt-get -o Acquire::Retries=0 install -y --no-install-recommends --only-upgrade apt libapt-pkg7.0 \
        libc6 libc-bin libc-gconv-modules-extra locales login.defs passwd \

@@ -40,6 +40,15 @@ public interface AgencyTenantUnawareRepository extends JpaRepository<Agency, Lon
       @Param(value = "gender") String gender,
       Long tenantId);
 
+  /**
+   * Every Träger's topics with an online, non-deleted agency. Native on purpose: a JPQL query
+   * would still be narrowed by a tenant filter enabled earlier on the same session.
+   */
+  @Query(value = "SELECT DISTINCT a.tenant_id AS tenantId, t.topic_id AS topicId FROM agency a "
+      + "JOIN agency_topic t ON t.agency_id = a.id "
+      + "WHERE a.is_offline = 0 AND a.delete_date IS NULL", nativeQuery = true)
+  List<AvailableTopic> findAvailableAgencyTopics();
+
   Optional<Agency> findByIdAndDeleteDateNull(Long agencyId);
 
   @EntityGraph(attributePaths = {"agencyTopics", "agencyTopics.dpp", "agencyTopics.imprint"})

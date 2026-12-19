@@ -73,7 +73,6 @@ import org.springframework.web.server.ResponseStatusException;
 @SpringJUnitWebConfig(AgencyAdminSearchHttpTest.Config.class)
 @TestPropertySource(locations = "classpath:application-testing.properties", properties = {
     "multitenancy.enabled=true",
-    "feature.topics.enabled=true",
     "tenant.service.api.url=http://tenants",
     "consulting.type.service.api.url=http://consulting.namespace",
     "consulting.type.service.scoped.api.url=http://consulting"})

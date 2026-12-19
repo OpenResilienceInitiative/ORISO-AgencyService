@@ -9,6 +9,13 @@ public record ValidationErrorResponse(
     return new ValidationErrorResponse(fieldFor(reason), reason, messageFor(reason));
   }
 
+  /** Builds a response for a validation exception, honouring a request-specific field. */
+  public static ValidationErrorResponse from(CustomValidationHttpStatusException exception) {
+    var reason = exception.getHttpStatusExceptionReason();
+    var field = exception.getField() != null ? exception.getField() : fieldFor(reason);
+    return new ValidationErrorResponse(field, reason, messageFor(reason));
+  }
+
   private static String fieldFor(HttpStatusExceptionReason reason) {
     return switch (reason) {
       case INVALID_POSTCODE -> "postcode";
@@ -19,7 +26,8 @@ public record ValidationErrorResponse(
       case TENANT_INACTIVE, AGENCY_DELETED -> "active";
       case INVALID_OFFLINE_STATUS,
           AGENCY_CONTAINS_CONSULTANTS,
-          AGENCY_CONTAINS_NO_CONSULTANTS -> "offline";
+          AGENCY_CONTAINS_NO_CONSULTANTS,
+          AGENCY_CONTAINS_NO_TOPICS -> "offline";
       case DATA_PROTECTION_OFFICER_IS_EMPTY,
           DATA_PROTECTION_RESPONSIBLE_IS_EMPTY,
           DATA_PROTECTION_ALTERNATIVE_RESPONSIBLE_IS_EMPTY,
@@ -49,6 +57,7 @@ public record ValidationErrorResponse(
       case AGENCY_DELETED -> "A deleted centre cannot be activated.";
       case AGENCY_CONTAINS_CONSULTANTS -> "The agency still contains consultants.";
       case AGENCY_CONTAINS_NO_CONSULTANTS -> "The agency contains no consultants.";
+      case AGENCY_CONTAINS_NO_TOPICS -> "An active counselling centre needs at least one topic.";
       case AGENCY_IS_ALREADY_TEAM_AGENCY -> "The agency is already a team agency.";
       case AGENCY_IS_ALREADY_DEFAULT_AGENCY -> "The agency is already a default agency.";
       case AGENCY_ACCESS_DENIED -> "Access to the agency is denied.";

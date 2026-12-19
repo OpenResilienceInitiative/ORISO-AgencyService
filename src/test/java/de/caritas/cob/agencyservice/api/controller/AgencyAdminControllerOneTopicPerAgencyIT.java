@@ -54,7 +54,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.context.ActiveProfiles;
-import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.web.servlet.MockMvc;
@@ -73,7 +72,6 @@ import org.springframework.web.server.ResponseStatusException;
  */
 @SpringBootTest
 @ActiveProfiles("testing")
-@TestPropertySource(properties = "feature.topics.enabled=true")
 @AutoConfigureMockMvc(addFilters = false)
 @Transactional
 @Sql(scripts = "/database/AgencyDatabase.sql")
