@@ -222,9 +222,12 @@ public class AgencyAdminSearchService {
         }
         if (tenantNames.containsKey(id)) {
           // Unknown IDs may be absent. A returned row carries the current status; a tenant
-          // without a name keeps an empty name and simply cannot match by name.
-          if (tenantActivity.containsKey(id)) {
-            throw new IllegalStateException("Tenant owner returned a duplicate tenant");
+          // without a name keeps an empty name and simply cannot match by name. A bare ID with
+          // neither a name nor a status flag is not an authority for the tenant's status.
+          boolean bare = tenant.getName() == null && tenant.getActive() == null
+              && tenant.getApproved() == null;
+          if (bare || tenantActivity.containsKey(id)) {
+            throw new IllegalStateException("Tenant owner returned an incomplete or duplicate tenant");
           }
           tenantActivity.put(id, !TenantService.isUnavailable(tenant));
           if (tenant.getName() != null) {

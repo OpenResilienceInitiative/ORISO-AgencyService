@@ -81,8 +81,8 @@ public class AgencyTopicEnrichmentService {
   }
 
   /**
-   * Best-effort per-tenant fallback. An invalid catalogue only empties its own tenant. The first
-   * transport or access failure means the owner is unavailable: the remaining tenants stay empty
+   * Best-effort per-tenant fallback. A rejected or invalid catalogue only empties its own tenant.
+   * A transport failure or 5xx means the owner is unavailable: the remaining tenants stay empty
    * instead of each waiting for the same failure.
    */
   private void readPerTenant(List<Long> tenantIds,
@@ -96,13 +96,11 @@ public class AgencyTopicEnrichmentService {
       if (!ownerUnavailable) {
         try {
           topics = topicsOfTenantForSearch(id);
-        } catch (IllegalStateException invalid) {
-          log.warn("Could not use the topics of tenant {} ({})", id,
-              invalid.getClass().getSimpleName());
         } catch (RuntimeException failure) {
-          log.warn("Could not load the topics of tenant {} ({}); skipping {} more tenants", id,
-              failure.getClass().getSimpleName(), tenantIds.size() - index - 1);
-          ownerUnavailable = true;
+          ownerUnavailable = TopicService.isOwnerUnreachable(failure);
+          log.warn("Could not load the topics of tenant {} ({}){}", id,
+              failure.getClass().getSimpleName(), ownerUnavailable
+                  ? "; skipping " + (tenantIds.size() - index - 1) + " more tenants" : "");
         }
       }
       result.put(id, topics);

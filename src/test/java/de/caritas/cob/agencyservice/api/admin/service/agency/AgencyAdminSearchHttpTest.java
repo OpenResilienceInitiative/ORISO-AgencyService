@@ -208,6 +208,7 @@ class AgencyAdminSearchHttpTest {
       """
       [{"id":1,"name":"South","active":false},{"id":1,"name":"South","active":true}]
       """,
+      "[{\"id\":1}]",
       "[{\"name\":\"Missing tenant ID\",\"active\":true}]"})
   void ambiguousTenantAuthorityCannotMakeAnAgencyAppearActive(String body) {
     jdbc.update("delete from agency_topic where agency_id between 9001 and 9005");
@@ -465,6 +466,45 @@ class AgencyAdminSearchHttpTest {
 
     assertThat(topicNames(agencies.subList(0, 1))).isEmpty();
     assertThat(topicNames(agencies.subList(1, 2))).containsExactly("Hafenhilfe");
+  }
+
+  @Test
+  void anUnreadableListingBatchFallsBackPerTenant() {
+    bulk("1,2").andRespond(withSuccess("""
+        [{"tenantId":1,"topics":"not a list"},{"tenantId":2,"topics":[]}]
+        """, APPLICATION_JSON));
+    single(1, "[{\"id\":501,\"name\":\"Hilfe\"}]");
+    single(2, "[{\"id\":601,\"name\":\"Hafenhilfe\"}]");
+
+    var agencies = List.of(agency(1, 501), agency(2, 601));
+    enrichment.enrichAgenciesWithTopics(agencies);
+
+    assertThat(topicNames(agencies)).containsExactly("Hilfe", "Hafenhilfe");
+  }
+
+  @Test
+  void perTenantFallbackSkipsOneRejectedTenantButStopsWhenTheOwnerIsDown() {
+    bulk("1,2,3").andRespond(withStatus(HttpStatus.NOT_FOUND));
+    server.expect(requestTo("http://consulting/topic")).andExpect(header("tenantId", "1"))
+        .andRespond(withStatus(HttpStatus.FORBIDDEN));
+    server.expect(requestTo("http://consulting/topic")).andExpect(header("tenantId", "2"))
+        .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+
+    var agencies = List.of(agency(1, 501), agency(2, 601), agency(3, 701));
+    enrichment.enrichAgenciesWithTopics(agencies);
+    assertThat(topicNames(agencies)).isEmpty();
+
+    server.verify();
+    server.reset();
+    bulk("1,2,3").andRespond(withStatus(HttpStatus.NOT_FOUND));
+    server.expect(requestTo("http://consulting/topic")).andExpect(header("tenantId", "1"))
+        .andRespond(withStatus(HttpStatus.NOT_FOUND));
+    single(2, "[{\"id\":601,\"name\":\"Hafenhilfe\"}]");
+    single(3, "[{\"id\":701,\"name\":\"Nachsorge\"}]");
+
+    var next = List.of(agency(1, 501), agency(2, 601), agency(3, 701));
+    enrichment.enrichAgenciesWithTopics(next);
+    assertThat(topicNames(next)).containsExactly("Hafenhilfe", "Nachsorge");
   }
 
   private static Agency agency(long tenantId, long topicId) {

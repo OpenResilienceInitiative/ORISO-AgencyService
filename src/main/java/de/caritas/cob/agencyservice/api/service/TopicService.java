@@ -27,6 +27,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -98,8 +99,9 @@ public class TopicService {
    * Batch platform searches only. Entries absent from the returned map require a legacy GET /topic
    * read. When {@code required}, only an unsupported route permits that fallback after an attempted
    * batch and any other failure fails the caller. Otherwise (display enrichment) a failed batch only
-   * affects its own tenants and the remaining batches still resolve: an invalid batch leaves them
-   * absent for a per-tenant read, a denied or unreachable one leaves them without topics.
+   * affects its own tenants and the remaining batches still resolve: an invalid or unreadable batch
+   * leaves them absent for a per-tenant read, a denied or unreachable one leaves them without
+   * topics.
    */
   public Map<Long, List<TopicDTO>> searchCatalogues(Set<Long> tenantIds, boolean required) {
     if (!topicServiceApiControllerFactory.usesScopedEndpoint()
@@ -139,7 +141,7 @@ public class TopicService {
         // Count and type only: the exception message may echo the owner's response body.
         log.warn("Could not load a batch of {} topic catalogues ({})", batch.size(),
             failure.getClass().getSimpleName());
-        if (!(failure instanceof IllegalStateException)) {
+        if (failure instanceof ResourceAccessException || statusOf(failure) != null) {
           // Denied or unreachable: per-tenant reads would fail the same way. Not cached.
           batch.forEach(id -> results.put(id, List.of()));
         }
@@ -153,15 +155,25 @@ public class TopicService {
   }
 
   private static boolean isUnsupportedRoute(RuntimeException failure) {
-    HttpStatusCode status;
+    HttpStatusCode status = statusOf(failure);
+    return status != null
+        && (status.equals(HttpStatus.NOT_FOUND) || status.equals(HttpStatus.METHOD_NOT_ALLOWED));
+  }
+
+  /** The owner cannot answer at all right now, so reads for other tenants would fail too. */
+  public static boolean isOwnerUnreachable(RuntimeException failure) {
+    HttpStatusCode status = statusOf(failure);
+    return failure instanceof ResourceAccessException || status != null && status.is5xxServerError();
+  }
+
+  private static HttpStatusCode statusOf(RuntimeException failure) {
     if (failure instanceof ResponseStatusException response) {
-      status = response.getStatusCode();
-    } else if (failure instanceof RestClientResponseException response) {
-      status = response.getStatusCode();
-    } else {
-      return false;
+      return response.getStatusCode();
     }
-    return status.equals(HttpStatus.NOT_FOUND) || status.equals(HttpStatus.METHOD_NOT_ALLOWED);
+    if (failure instanceof RestClientResponseException response) {
+      return response.getStatusCode();
+    }
+    return null;
   }
 
   private Map<Long, List<TopicDTO>> validatedBatch(List<Long> batch, List<TenantTopicsDTO> response) {
