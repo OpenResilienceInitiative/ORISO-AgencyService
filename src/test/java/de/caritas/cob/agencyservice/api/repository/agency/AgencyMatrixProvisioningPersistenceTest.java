@@ -61,6 +61,22 @@ class AgencyMatrixProvisioningPersistenceTest {
   }
 
   @Test
+  void identityOnlyWriteCommitsOnceAndPreservesLegacyRows() {
+    var tx = new TransactionTemplate(transactionManager);
+    var first = tx.execute(status -> repository.recordMatrixIdentity(AGENCY_ID, MATRIX_ID));
+    assertThat(first).isEqualTo(1);
+    var repeat = tx.execute(status -> repository.recordMatrixIdentity(AGENCY_ID, "another"));
+    assertThat(repeat).isZero();
+    assertThat(storedAccount(jdbc)).isEqualTo(new StoredAccount(MATRIX_ID, null, true));
+
+    jdbc.update("UPDATE agency SET matrix_user_id = NULL, matrix_password = ?,"
+        + " matrix_account_provisioned = 0 WHERE id = ?", ENCRYPTED_PASSWORD, AGENCY_ID);
+    var stale = tx.execute(status -> repository.recordMatrixIdentity(AGENCY_ID, MATRIX_ID));
+    assertThat(stale).isZero();
+    assertThat(storedAccount(jdbc)).isEqualTo(new StoredAccount(null, ENCRYPTED_PASSWORD, false));
+  }
+
+  @Test
   void missingAgencyUpdatesZeroRows() {
     var updatedRows = new TransactionTemplate(transactionManager).execute(
         status -> repository.updateMatrixCredentials(AGENCY_ID + 1, MATRIX_ID, ENCRYPTED_PASSWORD));
