@@ -35,9 +35,8 @@ import org.springframework.security.web.csrf.CsrfFilter;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-  private static final String[] DOCUMENTATION =
-      new String[]{"/agencies/docs", "/agencies/docs/**", "/v2/api-docs", "/configuration/ui",
-          "/swagger-resources/**", "/configuration/security", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**", "/v3/api-docs", "/v3/api-docs/**"};
+  @Value("${springfox.docuPath}")
+  private String documentationPath;
 
   @Autowired
   AuthorisationService authorisationService;
@@ -74,6 +73,12 @@ public class SecurityConfig {
   @Bean
   public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 
+    String[] documentation = {
+        documentationPath, documentationPath + "/**", "/v2/api-docs", "/configuration/ui",
+        "/swagger-resources/**", "/configuration/security", "/swagger-ui.html", "/swagger-ui/**",
+        "/webjars/**", "/v3/api-docs", "/v3/api-docs/**"
+    };
+
     var httpSecurity = http.csrf(csrf -> csrf.disable())
         // Keycloak owns sign-out. The default LogoutFilter redirects before the deny-all rule.
         .logout(logout -> logout.disable())
@@ -91,9 +96,9 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
             .requestMatchers(HttpMethod.HEAD, "/actuator/health", "/actuator/health/**").permitAll()
             // Match before the public agency routes. Documentation is read-only.
-            .requestMatchers(HttpMethod.GET, DOCUMENTATION).hasAuthority(AuthorityValue.AGENCY_ADMIN)
-            .requestMatchers(HttpMethod.HEAD, DOCUMENTATION).hasAuthority(AuthorityValue.AGENCY_ADMIN)
-            .requestMatchers(DOCUMENTATION).denyAll()
+            .requestMatchers(HttpMethod.GET, documentation).hasAuthority(AuthorityValue.AGENCY_ADMIN)
+            .requestMatchers(HttpMethod.HEAD, documentation).hasAuthority(AuthorityValue.AGENCY_ADMIN)
+            .requestMatchers(documentation).denyAll()
             // Allow public topics without auth
             .requestMatchers(HttpMethod.OPTIONS, "/service/topic/public", "/service/topic/public/**").permitAll()
             .requestMatchers(HttpMethod.GET, "/service/topic/public", "/service/topic/public/**").permitAll()

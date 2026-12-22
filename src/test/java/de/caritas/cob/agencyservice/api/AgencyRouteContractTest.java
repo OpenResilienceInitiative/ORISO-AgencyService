@@ -58,8 +58,9 @@ class AgencyRouteContractTest {
       "POST /internal/agencies/{agencyId}/matrix-service-account",
       "GET /internal/deletion-audit-outbox",
       "POST /internal/deletion-audit-outbox/acknowledgements",
-      "GET /version", "GET /version/info", "GET /agencies/docs");
+      "GET /version", "GET /version/info");
 
+  @Value("${springfox.docuPath}") String docPath;
   @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings;
   @Autowired MockMvc mvc;
   @MockitoBean JwtDecoder decoder;
@@ -84,15 +85,31 @@ class AgencyRouteContractTest {
 
   @Test
   void documentationIsReadOnlyAndRequiresAgencyAdministration() throws Exception {
-    mvc.perform(get("/agencies/docs")).andExpect(status().isUnauthorized());
+    mvc.perform(get(docPath)).andExpect(status().isUnauthorized());
     when(decoder.decode("ordinary")).thenReturn(token("user"));
     when(decoder.decode("operator")).thenReturn(token("agency-admin"));
-    mvc.perform(get("/agencies/docs").header("Authorization", "Bearer ordinary"))
+    mvc.perform(get(docPath).header("Authorization", "Bearer ordinary"))
         .andExpect(status().isForbidden());
-    mvc.perform(get("/agencies/docs").header("Authorization", "Bearer operator"))
+    mvc.perform(get(docPath).header("Authorization", "Bearer operator"))
         .andExpect(status().is3xxRedirection());
-    mvc.perform(request(HttpMethod.POST, "/agencies/docs").header("Authorization", "Bearer operator"))
+    mvc.perform(request(HttpMethod.POST, docPath).header("Authorization", "Bearer operator"))
         .andExpect(status().isForbidden()).andExpect(header().doesNotExist("Location"));
+  }
+
+  @Test
+  void documentationAssetsAndSpecificationsRequireAdministration() throws Exception {
+    when(decoder.decode("ordinary")).thenReturn(token("user"));
+    when(decoder.decode("operator")).thenReturn(token("agency-admin"));
+    var asset = docPath + "/oriso-docs-contract.txt";
+    for (var path : List.of(asset, docPath + "/swagger-ui.html", "/v2/api-docs", "/v3/api-docs")) {
+      mvc.perform(get(path)).andExpect(status().isUnauthorized());
+      mvc.perform(get(path).header("Authorization", "Bearer ordinary"))
+          .andExpect(status().isForbidden());
+    }
+    mvc.perform(get(asset).header("Authorization", "Bearer operator"))
+        .andExpect(status().isOk())
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+            .string("documentation test asset"));
   }
 
   @Test
@@ -111,6 +128,7 @@ class AgencyRouteContractTest {
     });
 
     var expected = new TreeSet<>(EXCEPTIONS);
+    expected.add("GET " + docPath);
     for (String spec : List.of("agencyservice.yaml", "agencyadminservice.yaml")) {
       paths(spec).forEach((path, operations) -> operations.keySet().stream()
           .filter(VERBS::contains)

@@ -77,6 +77,25 @@ class AgencyMatrixProvisioningPersistenceTest {
   }
 
   @Test
+  void identityOnlyWriteRejectsMissingRowsAndEachPartialStateIndependently() {
+    var tx = new TransactionTemplate(transactionManager);
+    var missing = tx.execute(status -> repository.recordMatrixIdentity(AGENCY_ID + 1, MATRIX_ID));
+    assertThat(missing).isZero();
+    assertThat(storedAccount(jdbc)).isEqualTo(new StoredAccount(null, null, false));
+
+    jdbc.update("UPDATE agency SET matrix_user_id = ? WHERE id = ?", MATRIX_ID, AGENCY_ID);
+    var identity = tx.execute(status -> repository.recordMatrixIdentity(AGENCY_ID, "another"));
+    assertThat(identity).isZero();
+    assertThat(storedAccount(jdbc)).isEqualTo(new StoredAccount(MATRIX_ID, null, false));
+
+    jdbc.update("UPDATE agency SET matrix_user_id = NULL, matrix_account_provisioned = 1"
+        + " WHERE id = ?", AGENCY_ID);
+    var marker = tx.execute(status -> repository.recordMatrixIdentity(AGENCY_ID, MATRIX_ID));
+    assertThat(marker).isZero();
+    assertThat(storedAccount(jdbc)).isEqualTo(new StoredAccount(null, null, true));
+  }
+
+  @Test
   void missingAgencyUpdatesZeroRows() {
     var updatedRows = new TransactionTemplate(transactionManager).execute(
         status -> repository.updateMatrixCredentials(AGENCY_ID + 1, MATRIX_ID, ENCRYPTED_PASSWORD));
