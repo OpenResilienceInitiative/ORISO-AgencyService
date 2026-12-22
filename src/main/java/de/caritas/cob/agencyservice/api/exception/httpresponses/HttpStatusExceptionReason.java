@@ -12,6 +12,8 @@ public enum HttpStatusExceptionReason {
   AGENCY_CONTAINS_CONSULTANTS,
   AGENCY_CONTAINS_NO_CONSULTANTS,
   AGENCY_CONTAINS_NO_TOPICS,
+  /** The centre has not published its own privacy policy, imprint and consent text. */
+  AGENCY_LEGAL_TEXTS_MISSING,
   AGENCY_IS_ALREADY_TEAM_AGENCY,
   AGENCY_IS_ALREADY_DEFAULT_AGENCY,
   DATA_PROTECTION_OFFICER_IS_EMPTY,

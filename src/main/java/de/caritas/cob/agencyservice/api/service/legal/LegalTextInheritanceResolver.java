@@ -114,15 +114,19 @@ public class LegalTextInheritanceResolver {
     if (department == null) {
       return ResolvedLegalText.none();
     }
+    var centreText = selectCentreText(department, kind);
+    return centreText == null
+        ? fromTenantChain(department.getAgency(), kind, governingTenant)
+        : resolveLocalText(centreText, kind, includeVersion);
+  }
+
+  /**
+   * Rungs 4 and 3 alone: the text the centre published itself, or {@code null}. Also what {@link
+   * AgencyLegalPublicationGate} releases a centre by.
+   */
+  static SelectedLocalText selectCentreText(AgencyTopic department, LegalTextKind kind) {
     var departmentText = fromDepartment(department, kind);
-    if (departmentText != null) {
-      return resolveLocalText(departmentText, kind, includeVersion);
-    }
-    var agency = department.getAgency();
-    var agencyText = fromAgency(agency, kind);
-    return agencyText == null
-        ? fromTenantChain(agency, kind, governingTenant)
-        : resolveLocalText(agencyText, kind, includeVersion);
+    return departmentText != null ? departmentText : fromAgency(department.getAgency(), kind);
   }
 
   private ResolvedLegalText resolveLocalText(
@@ -131,14 +135,14 @@ public class LegalTextInheritanceResolver {
     return new ResolvedLegalText(text.content(), text.consentText(), text.sourceLevel(), version);
   }
 
-  private record SelectedLocalText(String content, String consentText,
+  record SelectedLocalText(String content, String consentText,
       LegalTextSourceLevel sourceLevel, LegalTextLevel ownerLevel, Long ownerId) {}
 
   /**
    * Rung 4. A referenced shared object wins over the inline column entirely (ADR-014), so its own
    * publication status decides; a reference-less department falls back to its inline text.
    */
-  private SelectedLocalText fromDepartment(AgencyTopic department, LegalTextKind kind) {
+  private static SelectedLocalText fromDepartment(AgencyTopic department, LegalTextKind kind) {
     LegalText referenced = kind == LegalTextKind.DPP ? department.getDpp() : department.getImprint();
     if (referenced != null) {
       if (!isPublished(referenced.getContent(), referenced.getPublicationStatus())) {
@@ -168,7 +172,7 @@ public class LegalTextInheritanceResolver {
   }
 
   /** Rung 3. No publication status here — a stored Beratungsstelle text is the text in force. */
-  private SelectedLocalText fromAgency(Agency agency, LegalTextKind kind) {
+  private static SelectedLocalText fromAgency(Agency agency, LegalTextKind kind) {
     if (agency == null) {
       return null;
     }
@@ -273,7 +277,7 @@ public class LegalTextInheritanceResolver {
   }
 
   /** ADR-021 decision 7: an imprint never carries a consent sentence. */
-  private String consentOf(LegalTextKind kind, String storedConsent) {
+  private static String consentOf(LegalTextKind kind, String storedConsent) {
     return kind == LegalTextKind.DPP ? storedConsent : null;
   }
 
@@ -288,7 +292,7 @@ public class LegalTextInheritanceResolver {
         .orElse(null);
   }
 
-  private boolean isPublished(String content, PublicationStatus status) {
+  private static boolean isPublished(String content, PublicationStatus status) {
     return PublicationStatus.PUBLISHED == status && !hasNoWording(content);
   }
 
@@ -297,9 +301,10 @@ public class LegalTextInheritanceResolver {
    * {@code {"de":""}} or {@code {"de":"<p>&nbsp;</p>"}}. Emptying a text is stored as an empty
    * language entry (see {@code AgencyAdminService}), so a non-blank column is not proof of wording.
    * Such a level has no text of its own and the level above keeps applying (ORISO-Admin#132). A
-   * value that is not a JSON map is left alone and counts as wording.
+   * value that is not a JSON map is left alone and counts as wording. The mandatory
+   * {@code {{legal_links}}} token is the platform's requirement, not wording of the author.
    */
-  private boolean hasNoWording(String storedJson) {
+  static boolean hasNoWording(String storedJson) {
     if (isBlank(storedJson)) {
       return true;
     }
@@ -314,15 +319,16 @@ public class LegalTextInheritanceResolver {
     }
   }
 
-  private boolean isVisiblyEmpty(String html) {
+  private static boolean isVisiblyEmpty(String html) {
     return html == null
         || html.replaceAll("<[^>]*>", "")
+            .replaceAll("\\{\\{\\s*legal_links\\s*}}", "")
             .replaceAll("(?i)&(?:nbsp|#160|#xa0);", " ")
             .replaceAll("[\\u00A0\\u200B]", "")
             .isBlank();
   }
 
-  private boolean isBlank(String value) {
+  private static boolean isBlank(String value) {
     return value == null || value.isBlank();
   }
 }

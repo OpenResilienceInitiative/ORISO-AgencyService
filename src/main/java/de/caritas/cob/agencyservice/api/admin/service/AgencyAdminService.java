@@ -1,6 +1,7 @@
 package de.caritas.cob.agencyservice.api.admin.service;
 
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_CONTAINS_NO_TOPICS;
+import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_LEGAL_TEXTS_MISSING;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_DEFAULT_AGENCY;
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_IS_ALREADY_TEAM_AGENCY;
 import static de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO.AgencyTypeEnum.TEAM_AGENCY;
@@ -28,6 +29,7 @@ import de.caritas.cob.agencyservice.api.model.AgencyTypeRequestDTO;
 import de.caritas.cob.agencyservice.api.admin.service.legal.ConsentTextService;
 import de.caritas.cob.agencyservice.api.admin.service.legal.LegalContentSanitizer;
 import de.caritas.cob.agencyservice.api.admin.service.legal.LegalTextVersionService;
+import de.caritas.cob.agencyservice.api.service.legal.AgencyLegalPublicationGate;
 import de.caritas.cob.agencyservice.api.model.AgencyLegalContentDTO;
 import de.caritas.cob.agencyservice.api.repository.legaltext.LegalTextKind;
 import de.caritas.cob.agencyservice.api.repository.legaltext.LegalTextLevel;
@@ -387,7 +389,15 @@ public class AgencyAdminService {
     // ORISO-Frontend#2494: the own case sharing mode before the merge overwrites the stored settings.
     final var storedCaseSharingMode = ownCaseSharingMode(agency.getSettings());
     final var storedTeamAgency = agency.isTeamAgency();
+    final var wasOffline = agency.isOffline();
     var updatedAgency = agencyRepository.save(mergeAgencies(agency, updateAgencyDTO));
+    // Judged on the merged state, so the request may bring the missing texts itself; the exception
+    // rolls the save back. Only going online is refused: an online centre must stay able to save
+    // its missing texts.
+    if (wasOffline && !updatedAgency.isOffline()
+        && !AgencyLegalPublicationGate.isReleased(updatedAgency)) {
+      throw new InvalidOfflineStatusException(AGENCY_LEGAL_TEXTS_MISSING);
+    }
     alignTeamAgencyWithOwnCaseSharingMode(updatedAgency, storedCaseSharingMode);
     agencyTopicEnrichmentService.enrichAgencyWithTopics(updatedAgency);
     this.appointmentService.syncAgencyDataToAppointmentService(updatedAgency);

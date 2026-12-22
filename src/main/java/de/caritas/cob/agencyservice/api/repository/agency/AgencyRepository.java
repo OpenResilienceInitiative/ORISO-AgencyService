@@ -1,5 +1,9 @@
 package de.caritas.cob.agencyservice.api.repository.agency;
 
+import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
+import de.caritas.cob.agencyservice.api.repository.agencytopic.PublicationStatus;
+import de.caritas.cob.agencyservice.api.repository.legaltext.LegalText;
+import de.caritas.cob.agencyservice.api.service.legal.AgencyLegalPublicationGate;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import java.util.List;
@@ -105,10 +109,83 @@ public interface AgencyRepository extends JpaRepository<Agency, Long> {
     Long getTenantId();
 
     Long getTopicId();
+
+    String getAgencyDpp();
+
+    String getAgencyConsent();
+
+    String getAgencyImprint();
+
+    String getTopicDpp();
+
+    String getTopicDppStatus();
+
+    String getTopicConsent();
+
+    String getTopicImprint();
+
+    String getTopicImprintStatus();
+
+    Long getSharedDppId();
+
+    String getSharedDpp();
+
+    String getSharedDppStatus();
+
+    String getSharedConsent();
+
+    Long getSharedImprintId();
+
+    String getSharedImprint();
+
+    String getSharedImprintStatus();
+
+    /** Whether the centre published its own three legal texts for the topic (Frontend#3068). */
+    default boolean isLegallyReleased() {
+      return AgencyLegalPublicationGate.isReleased(AgencyTopic.builder()
+          .topicId(getTopicId())
+          .agency(Agency.builder().name("").consultingTypeId(0).contentDpp(getAgencyDpp())
+              .consentText(getAgencyConsent()).contentImprint(getAgencyImprint()).build())
+          .contentDpp(getTopicDpp()).consentText(getTopicConsent())
+          .publicationStatus(statusOf(getTopicDppStatus()))
+          .contentImprint(getTopicImprint())
+          .publicationStatusImprint(statusOf(getTopicImprintStatus()))
+          .dpp(getSharedDppId() == null ? null : LegalText.builder().content(getSharedDpp())
+              .consentText(getSharedConsent())
+              .publicationStatus(statusOf(getSharedDppStatus())).build())
+          .imprint(getSharedImprintId() == null ? null : LegalText.builder()
+              .content(getSharedImprint())
+              .publicationStatus(statusOf(getSharedImprintStatus())).build())
+          .build());
+    }
+
+    private static PublicationStatus statusOf(String status) {
+      return status == null ? PublicationStatus.DRAFT : PublicationStatus.valueOf(status);
+    }
   }
 
-  @Query("select distinct a.tenantId as tenantId, t.topicId as topicId from Agency a "
-      + "join a.agencyTopics t where a.offline = false and a.deleteDate is null")
+  /**
+   * Topics of the online, non-deleted agencies the current tenant may see, with what {@link
+   * AvailableTopic#isLegallyReleased()} needs. A long text certainly has wording, so a marker stands
+   * in for it: the list must not load every centre's full documents.
+   */
+  @Query("select a.tenantId as tenantId, t.topicId as topicId, "
+      + "case when length(a.contentDpp) > 1000 then 'long' else a.contentDpp end as agencyDpp, "
+      + "case when length(a.consentText) > 1000 then 'long' else a.consentText end as agencyConsent, "
+      + "case when length(a.contentImprint) > 1000 then 'long' else a.contentImprint end as agencyImprint, "
+      + "case when length(t.contentDpp) > 1000 then 'long' else t.contentDpp end as topicDpp, "
+      + "cast(t.publicationStatus as string) as topicDppStatus, "
+      + "case when length(t.consentText) > 1000 then 'long' else t.consentText end as topicConsent, "
+      + "case when length(t.contentImprint) > 1000 then 'long' else t.contentImprint end as topicImprint, "
+      + "cast(t.publicationStatusImprint as string) as topicImprintStatus, d.id as sharedDppId, "
+      + "case when length(d.content) > 1000 then 'long' else d.content end as sharedDpp, "
+      + "cast(d.publicationStatus as string) as sharedDppStatus, "
+      + "case when length(d.consentText) > 1000 then 'long' else d.consentText end as sharedConsent, "
+      + "i.id as sharedImprintId, "
+      + "case when length(i.content) > 1000 then 'long' else i.content end as sharedImprint, "
+      + "cast(i.publicationStatus as string) as sharedImprintStatus "
+      + "from Agency a join a.agencyTopics t left join t.dpp d left join t.imprint i "
+      + "where a.offline = false and a.deleteDate is null")
   List<AvailableTopic> findAvailableAgencyTopics();
 
   Optional<Agency> findByIdAndDeleteDateNull(Long agencyId);

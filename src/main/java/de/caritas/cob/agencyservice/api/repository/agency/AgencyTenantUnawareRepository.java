@@ -41,11 +41,29 @@ public interface AgencyTenantUnawareRepository extends JpaRepository<Agency, Lon
       Long tenantId);
 
   /**
-   * Every Träger's topics with an online, non-deleted agency. Native on purpose: a JPQL query
-   * would still be narrowed by a tenant filter enabled earlier on the same session.
+   * Every Träger's topics with an online, non-deleted agency; same columns as {@link
+   * AgencyRepository#findAvailableAgencyTopics()}. Native on purpose: a JPQL query would still be
+   * narrowed by a tenant filter enabled earlier on the same session.
    */
-  @Query(value = "SELECT DISTINCT a.tenant_id AS tenantId, t.topic_id AS topicId FROM agency a "
-      + "JOIN agency_topic t ON t.agency_id = a.id "
+  @Query(value = "SELECT a.tenant_id AS tenantId, t.topic_id AS topicId, "
+      + "CASE WHEN CHAR_LENGTH(a.content_dpp) > 1000 THEN 'long' ELSE a.content_dpp END AS agencyDpp, "
+      + "CASE WHEN CHAR_LENGTH(a.consent_text) > 1000 THEN 'long' ELSE a.consent_text END AS agencyConsent, "
+      + "CASE WHEN CHAR_LENGTH(a.content_imprint) > 1000 THEN 'long' ELSE a.content_imprint END AS agencyImprint, "
+      + "CASE WHEN CHAR_LENGTH(t.content_dpp) > 1000 THEN 'long' ELSE t.content_dpp END AS topicDpp, "
+      + "t.publication_status AS topicDppStatus, "
+      + "CASE WHEN CHAR_LENGTH(t.consent_text) > 1000 THEN 'long' ELSE t.consent_text END AS topicConsent, "
+      + "CASE WHEN CHAR_LENGTH(t.content_imprint) > 1000 THEN 'long' ELSE t.content_imprint END AS topicImprint, "
+      + "t.publication_status_imprint AS topicImprintStatus, "
+      + "d.id AS sharedDppId, "
+      + "CASE WHEN CHAR_LENGTH(d.content) > 1000 THEN 'long' ELSE d.content END AS sharedDpp, "
+      + "d.publication_status AS sharedDppStatus, "
+      + "CASE WHEN CHAR_LENGTH(d.consent_text) > 1000 THEN 'long' ELSE d.consent_text END AS sharedConsent, "
+      + "i.id AS sharedImprintId, "
+      + "CASE WHEN CHAR_LENGTH(i.content) > 1000 THEN 'long' ELSE i.content END AS sharedImprint, "
+      + "i.publication_status AS sharedImprintStatus "
+      + "FROM agency a JOIN agency_topic t ON t.agency_id = a.id "
+      + "LEFT JOIN legal_text d ON d.id = t.dpp_id "
+      + "LEFT JOIN legal_text i ON i.id = t.imprint_id "
       + "WHERE a.is_offline = 0 AND a.delete_date IS NULL", nativeQuery = true)
   List<AvailableTopic> findAvailableAgencyTopics();
 
