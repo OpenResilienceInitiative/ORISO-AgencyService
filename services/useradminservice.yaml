@@ -42,6 +42,7 @@ paths:
           description: Number of items which are being returned per page
           required: true
           schema:
+            maximum: 10000
             type: integer
       responses:
         '200':
@@ -81,6 +82,7 @@ paths:
           description: Number of items which are being returned per page
           required: true
           schema:
+            maximum: 10000
             type: integer
         - name: sort
           in: query
@@ -566,6 +568,7 @@ paths:
           description: Number of items which are being returned per page
           required: true
           schema:
+            maximum: 10000
             type: integer
         - name: sort
           in: query
@@ -640,6 +643,7 @@ paths:
           in: query
           description: Number of items returned per page
           schema:
+            maximum: 10000
             type: integer
             default: 10
             minimum: 1
@@ -973,6 +977,7 @@ paths:
           in: query
           description: Number of items returned per page
           schema:
+            maximum: 10000
             type: integer
             default: 10
             minimum: 1
