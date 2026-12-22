@@ -35,9 +35,9 @@ import org.springframework.security.web.csrf.CsrfFilter;
 @RequiredArgsConstructor
 public class SecurityConfig {
 
-  public static final String[] WHITE_LIST =
+  private static final String[] DOCUMENTATION =
       new String[]{"/agencies/docs", "/agencies/docs/**", "/v2/api-docs", "/configuration/ui",
-          "/swagger-resources/**", "/configuration/security", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**", "/actuator/health", "/actuator/health/**"};
+          "/swagger-resources/**", "/configuration/security", "/swagger-ui.html", "/swagger-ui/**", "/webjars/**", "/v3/api-docs", "/v3/api-docs/**"};
 
   @Autowired
   AuthorisationService authorisationService;
@@ -88,7 +88,12 @@ public class SecurityConfig {
     httpSecurity
         .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
         .authorizeHttpRequests(authorize -> authorize
-            .requestMatchers(WHITE_LIST).permitAll()
+            .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**").permitAll()
+            .requestMatchers(HttpMethod.HEAD, "/actuator/health", "/actuator/health/**").permitAll()
+            // Match before the public agency routes. Documentation is read-only.
+            .requestMatchers(HttpMethod.GET, DOCUMENTATION).hasAuthority(AuthorityValue.AGENCY_ADMIN)
+            .requestMatchers(HttpMethod.HEAD, DOCUMENTATION).hasAuthority(AuthorityValue.AGENCY_ADMIN)
+            .requestMatchers(DOCUMENTATION).denyAll()
             // Allow public topics without auth
             .requestMatchers(HttpMethod.OPTIONS, "/service/topic/public", "/service/topic/public/**").permitAll()
             .requestMatchers(HttpMethod.GET, "/service/topic/public", "/service/topic/public/**").permitAll()

@@ -58,7 +58,7 @@ class AgencyRouteContractTest {
       "POST /internal/agencies/{agencyId}/matrix-service-account",
       "GET /internal/deletion-audit-outbox",
       "POST /internal/deletion-audit-outbox/acknowledgements",
-      "GET /version", "GET /version/info", "* /agencies/docs");
+      "GET /version", "GET /version/info", "GET /agencies/docs");
 
   @Autowired @Qualifier("requestMappingHandlerMapping") RequestMappingHandlerMapping mappings;
   @Autowired MockMvc mvc;
@@ -80,6 +80,19 @@ class AgencyRouteContractTest {
     }
 
     mvc.perform(call).andExpect(status().is(expected)).andExpect(header().doesNotExist("Location"));
+  }
+
+  @Test
+  void documentationIsReadOnlyAndRequiresAgencyAdministration() throws Exception {
+    mvc.perform(get("/agencies/docs")).andExpect(status().isUnauthorized());
+    when(decoder.decode("ordinary")).thenReturn(token("user"));
+    when(decoder.decode("operator")).thenReturn(token("agency-admin"));
+    mvc.perform(get("/agencies/docs").header("Authorization", "Bearer ordinary"))
+        .andExpect(status().isForbidden());
+    mvc.perform(get("/agencies/docs").header("Authorization", "Bearer operator"))
+        .andExpect(status().is3xxRedirection());
+    mvc.perform(request(HttpMethod.POST, "/agencies/docs").header("Authorization", "Bearer operator"))
+        .andExpect(status().isForbidden()).andExpect(header().doesNotExist("Location"));
   }
 
   @Test
