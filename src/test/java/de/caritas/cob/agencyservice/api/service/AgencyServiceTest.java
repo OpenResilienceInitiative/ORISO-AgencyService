@@ -66,6 +66,7 @@ import io.swagger.models.auth.In;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.Optional;
 import javax.swing.text.html.Option;
 import org.hamcrest.collection.IsEmptyCollection;
@@ -883,33 +884,69 @@ public class AgencyServiceTest {
     verifyNoInteractions(tenantService);
   }
 
-  private static AgencyRepository.AvailableTopic availableTopic(Long tenantId, long topicId) {
-    return availableTopic(tenantId, topicId, LegallyReleasedAgency.TEXT);
+  private static Agency centre(long id, Long tenantId, String consent, long... topicIds) {
+    var centre = LegallyReleasedAgency.builder().id(id).name("Centre " + id).consultingTypeId(1)
+        .tenantId(tenantId).consentText(consent).build();
+    ReflectionTestUtils.setField(centre, "agencyTopics", java.util.Arrays.stream(topicIds)
+        .mapToObj(topic -> AgencyTopic.builder().agency(centre).topicId(topic).build()).toList());
+    return centre;
   }
 
-  private static AgencyRepository.AvailableTopic availableTopic(
-      Long tenantId, long topicId, String imprint) {
-    // The real Spring Data projection, so the default method decides as in production.
-    var row = new java.util.HashMap<String, Object>();
-    row.put("tenantId", tenantId);
-    row.put("topicId", topicId);
-    row.put("agencyDpp", LegallyReleasedAgency.TEXT);
-    row.put("agencyConsent", LegallyReleasedAgency.TEXT);
-    row.put("agencyImprint", imprint);
-    return new org.springframework.data.projection.SpelAwareProxyProjectionFactory()
-        .createProjection(AgencyRepository.AvailableTopic.class, row);
+  private static Agency centre(long id, Long tenantId, long... topicIds) {
+    return centre(id, tenantId, LegallyReleasedAgency.TEXT, topicIds);
+  }
+
+  /** The repository names these centres as candidates and hands them out by id. */
+  private static void candidates(AgencyRepository repository, Agency... centres) {
+    var projections = new org.springframework.data.projection.SpelAwareProxyProjectionFactory();
+    var rows = java.util.Arrays.stream(centres).flatMap(centre -> centre.getAgencyTopics().stream())
+        .map(topic -> {
+          var row = new java.util.HashMap<String, Object>();
+          row.put("tenantId", topic.getAgency().getTenantId());
+          row.put("agencyId", topic.getAgency().getId());
+          row.put("topicId", topic.getTopicId());
+          return projections.createProjection(AgencyRepository.AvailableTopic.class, row);
+        }).toList();
+    when(repository.findAvailableAgencyTopics()).thenReturn(rows);
+    Mockito.lenient().doAnswer(call -> {
+      java.util.Collection<Long> ids = call.getArgument(0);
+      return java.util.Arrays.stream(centres).filter(centre -> ids.contains(centre.getId()))
+          .toList();
+    }).when(repository).findForLegalCheck(any());
   }
 
   @Test
-  public void topicLists_Should_SkipATopicWithoutTheCentresOwnLegalTexts() {
-    // ORISO-Frontend#3068
-    var topics = List.of(availableTopic(1L, 2), availableTopic(1L, 3, null));
-    when(agencyRepository.findAvailableAgencyTopics()).thenReturn(topics);
-    when(tenantService.getRestrictedTenantDataByTenantIds(any()))
-        .thenReturn(List.of(new RestrictedTenantDTO().id(1L).active(true)));
+  public void topicLists_Should_SkipATopicWhoseLongConsentHasNoWording() {
+    // ORISO-Frontend#3068: the search refuses such a centre, so its topic would be a dead end.
+    for (String filler : List.of("<p> </p>", "&nbsp;", "{{legal_links}} ")) {
+      var empty = "{\"de\":\"" + filler.repeat(400) + "\"}";
+      candidates(agencyRepository, centre(1, 1L, 2), centre(2, 1L, empty, 3));
+      when(tenantService.getRestrictedTenantDataByTenantIds(any()))
+          .thenReturn(List.of(new RestrictedTenantDTO().id(1L).active(true)));
 
-    assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(2);
-    assertThat(agencyService.getAgenciesTopics()).containsExactly(2);
+      assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(2);
+      assertThat(agencyService.getAgenciesTopics()).containsExactly(2);
+    }
+  }
+
+  @Test
+  public void topicLists_Should_FindTheOneReleasedCentreAmongManyBlockedOnes() {
+    var centres = new java.util.ArrayList<Agency>();
+    for (long id = 1; id <= 250; id++) {
+      centres.add(centre(id, null, "{\"de\":\"<p></p>\"}", 3, 4));
+    }
+    centres.add(centre(251, null, 3));
+    candidates(agencyRepository, centres.toArray(Agency[]::new));
+
+    assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(3);
+  }
+
+  @Test
+  public void topicLists_Should_LoadNoFurtherCentre_When_EveryTopicIsFound() {
+    candidates(agencyRepository, centre(1, null, 3), centre(2, null, 3), centre(3, null, 3));
+
+    assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(3);
+    verify(agencyRepository, times(1)).findForLegalCheck(Set.of(1L));
   }
 
   @Test
@@ -951,8 +988,7 @@ public class AgencyServiceTest {
     ReflectionTestUtils.setField(agencyService, "agencyTenantUnawareRepository", tenantUnaware);
     ReflectionTestUtils.setField(agencyService, "multitenancyWithSingleDomain", true);
     try {
-      when(tenantUnaware.findAvailableAgencyTopics()).thenReturn(
-          List.of(availableTopic(1L, 7), availableTopic(2L, 3), availableTopic(2L, 7)));
+      candidates(tenantUnaware, centre(1, 1L, 7), centre(2, 2L, 3, 7));
       when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(
           new RestrictedTenantDTO().id(1L).active(true), new RestrictedTenantDTO().id(2L)));
 
@@ -965,9 +1001,8 @@ public class AgencyServiceTest {
 
   @Test
   public void getAvailableTopicIdsForRegistration_Should_SkipInactiveAndUnresolvableTenants() {
-    when(agencyRepository.findAvailableAgencyTopics()).thenReturn(List.of(
-        availableTopic(null, 1), availableTopic(1L, 2), availableTopic(2L, 3),
-        availableTopic(3L, 4)));
+    candidates(agencyRepository, centre(1, null, 1), centre(2, 1L, 2), centre(3, 2L, 3),
+        centre(4, 3L, 4));
     // one batch call; tenant 3 is missing from it and its own lookup fails (deleted Träger)
     when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(
         new RestrictedTenantDTO().id(1L).active(true),
@@ -982,8 +1017,7 @@ public class AgencyServiceTest {
 
   @Test
   public void getAvailableTopicIdsForRegistration_Should_FallBackToSingleLookups_When_TheBatchFails() {
-    when(agencyRepository.findAvailableAgencyTopics()).thenReturn(List.of(
-        availableTopic(1L, 2), availableTopic(2L, 3)));
+    candidates(agencyRepository, centre(1, 1L, 2), centre(2, 2L, 3));
     when(tenantService.getRestrictedTenantDataByTenantIds(any()))
         .thenThrow(new org.springframework.web.client.RestClientException("batch down"));
     when(tenantService.getRestrictedTenantDataByTenantId(1L))

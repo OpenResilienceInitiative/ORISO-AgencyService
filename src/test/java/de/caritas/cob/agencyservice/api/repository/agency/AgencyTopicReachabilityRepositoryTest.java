@@ -3,6 +3,7 @@ package de.caritas.cob.agencyservice.api.repository.agency;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
+import de.caritas.cob.agencyservice.api.service.legal.AgencyLegalPublicationGate;
 import java.time.LocalDateTime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,6 +29,7 @@ class AgencyTopicReachabilityRepositoryTest {
 
   @Autowired private TestEntityManager em;
   @Autowired private AgencyRepository agencyRepository;
+  @Autowired private AgencyTenantUnawareRepository agencyTenantUnawareRepository;
 
   private Agency persistAgency(String name, boolean offline, LocalDateTime deleteDate) {
     var now = LocalDateTime.now();
@@ -89,5 +91,34 @@ class AgencyTopicReachabilityRepositoryTest {
     em.clear();
 
     assertThat(agencyRepository.findAllAgenciesTopics(null)).contains(4714);
+  }
+
+  @Test
+  void findAvailableAgencyTopics_Should_nameOnlyCentresWithAllThreeTextsStored() {
+    // ORISO-Frontend#3068. Whether a stored text has wording is for the legal gate to decide.
+    var complete = persistAgency("Complete", false, null);
+    var blank = persistAgency("Long but empty consent", false, null);
+    var incomplete = persistAgency("No consent", false, null);
+    var centres = java.util.List.of(complete, blank, incomplete);
+    centres.forEach(agency -> persistDepartment(agency, 4720L + agency.getId()));
+    for (var agency : centres) {
+      agency.setContentDpp("{\"de\":\"Policy\"}");
+      agency.setContentImprint("{\"de\":\"Imprint\"}");
+    }
+    complete.setConsentText("{\"de\":\"Consent\"}");
+    blank.setConsentText("{\"de\":\"" + "<p></p>".repeat(300) + "\"}");
+    centres.forEach(em::merge);
+    em.flush();
+    em.clear();
+
+    for (var repository : java.util.List.of(agencyRepository, agencyTenantUnawareRepository)) {
+      assertThat(repository.findAvailableAgencyTopics())
+          .filteredOn(row -> row.getTopicId() > 4720L)
+          .extracting(AgencyRepository.AvailableTopic::getAgencyId)
+          .containsExactly(complete.getId(), blank.getId());
+      assertThat(repository.findForLegalCheck(java.util.List.of(complete.getId(), blank.getId())))
+          .filteredOn(AgencyLegalPublicationGate::isReleased)
+          .extracting(Agency::getId).containsExactly(complete.getId());
+    }
   }
 }

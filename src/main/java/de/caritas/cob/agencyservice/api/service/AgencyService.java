@@ -37,6 +37,10 @@ import de.caritas.cob.agencyservice.api.service.matrix.MatrixProvisioningService
 import de.caritas.cob.agencyservice.api.service.matrix.AgencyMatrixPasswordCipher;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.ArrayList;
 
 import java.util.Collections;
@@ -71,6 +75,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Slf4j
 public class AgencyService {
+
+  /** Most centres whose full legal texts are loaded at once for a topic list. */
+  private static final int LEGAL_CHECK_BATCH = 100;
 
   @Qualifier("agencyTenantUnawareRepository")
   @Autowired
@@ -202,16 +209,49 @@ public class AgencyService {
    * three legal texts for it (ORISO-Frontend#3068), exactly like the search.
    */
   public List<Integer> getAvailableTopicIdsForRegistration() {
-    var topics = getAgencyRepositoryForSearch().findAvailableAgencyTopics().stream()
-        .filter(AgencyRepository.AvailableTopic::isLegallyReleased).toList();
+    var repository = getAgencyRepositoryForSearch();
+    var topics = repository.findAvailableAgencyTopics();
     var available = availableTenants(topics.stream().map(AgencyRepository.AvailableTopic::getTenantId)
         .filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new)));
-    return topics.stream()
+    return legallyReleasedTopicIds(repository, topics.stream()
         .filter(topic -> topic.getTenantId() == null || available.contains(topic.getTenantId()))
-        .map(topic -> Math.toIntExact(topic.getTopicId()))
-        .distinct()
-        .sorted()
-        .toList();
+        .toList());
+  }
+
+  /**
+   * The topics that at least one candidate centre may offer, by the same gate and the same full
+   * texts as the search (ORISO-Frontend#3068). The documents are large, so centres are loaded in
+   * growing batches and only while a topic is still open.
+   */
+  private static List<Integer> legallyReleasedTopicIds(
+      AgencyRepository repository, List<AgencyRepository.AvailableTopic> candidates) {
+    Map<Long, Deque<Long>> openTopics = new TreeMap<>();
+    candidates.forEach(candidate -> openTopics
+        .computeIfAbsent(candidate.getTopicId(), id -> new ArrayDeque<>())
+        .add(candidate.getAgencyId()));
+    Set<Long> released = new TreeSet<>();
+    Set<Long> checked = new HashSet<>();
+    for (int perTopic = 1; !openTopics.isEmpty();
+        perTopic = Math.min(perTopic * 2, LEGAL_CHECK_BATCH)) {
+      Set<Long> batch = new LinkedHashSet<>();
+      for (var centres : openTopics.values()) {
+        for (int i = 0; i < perTopic && !centres.isEmpty() && batch.size() < LEGAL_CHECK_BATCH; i++) {
+          var centre = centres.poll();
+          if (checked.add(centre)) {
+            batch.add(centre);
+          }
+        }
+      }
+      if (!batch.isEmpty()) {
+        repository.findForLegalCheck(batch).stream()
+            .flatMap(agency -> agency.getAgencyTopics().stream())
+            .filter(AgencyLegalPublicationGate::isReleased)
+            .forEach(topic -> released.add(topic.getTopicId()));
+      }
+      openTopics.entrySet().removeIf(
+          topic -> released.contains(topic.getKey()) || topic.getValue().isEmpty());
+    }
+    return released.stream().map(Math::toIntExact).toList();
   }
 
   private Set<Long> availableTenants(Set<Long> tenantIds) {
@@ -267,14 +307,11 @@ public class AgencyService {
 
   public List<Integer> getAgenciesTopics() {
     Map<Long, Boolean> tenantInactive = new HashMap<>();
-    return agencyRepository.findAvailableAgencyTopics().stream()
-        .filter(AgencyRepository.AvailableTopic::isLegallyReleased)
-        .filter(topic -> !tenantInactive.computeIfAbsent(
-            topic.getTenantId(), tenantService::isTenantInactive))
-        .map(topic -> Math.toIntExact(topic.getTopicId()))
-        .distinct()
-        .sorted()
-        .toList();
+    return legallyReleasedTopicIds(agencyRepository,
+        agencyRepository.findAvailableAgencyTopics().stream()
+            .filter(topic -> !tenantInactive.computeIfAbsent(
+                topic.getTenantId(), tenantService::isTenantInactive))
+            .toList());
   }
 
   @Transactional

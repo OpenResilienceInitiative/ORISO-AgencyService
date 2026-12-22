@@ -2,6 +2,7 @@ package de.caritas.cob.agencyservice.api.repository.agency;
 
 import de.caritas.cob.agencyservice.api.repository.TenantUnaware;
 import de.caritas.cob.agencyservice.api.statistics.AgencyStatisticsNameDTO;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -41,31 +42,26 @@ public interface AgencyTenantUnawareRepository extends JpaRepository<Agency, Lon
       Long tenantId);
 
   /**
-   * Every Träger's topics with an online, non-deleted agency; same columns as {@link
+   * Every Träger's topics with an online, non-deleted agency; same answer as {@link
    * AgencyRepository#findAvailableAgencyTopics()}. Native on purpose: a JPQL query would still be
    * narrowed by a tenant filter enabled earlier on the same session.
    */
-  @Query(value = "SELECT a.tenant_id AS tenantId, t.topic_id AS topicId, "
-      + "CASE WHEN CHAR_LENGTH(a.content_dpp) > 1000 THEN 'long' ELSE a.content_dpp END AS agencyDpp, "
-      + "CASE WHEN CHAR_LENGTH(a.consent_text) > 1000 THEN 'long' ELSE a.consent_text END AS agencyConsent, "
-      + "CASE WHEN CHAR_LENGTH(a.content_imprint) > 1000 THEN 'long' ELSE a.content_imprint END AS agencyImprint, "
-      + "CASE WHEN CHAR_LENGTH(t.content_dpp) > 1000 THEN 'long' ELSE t.content_dpp END AS topicDpp, "
-      + "t.publication_status AS topicDppStatus, "
-      + "CASE WHEN CHAR_LENGTH(t.consent_text) > 1000 THEN 'long' ELSE t.consent_text END AS topicConsent, "
-      + "CASE WHEN CHAR_LENGTH(t.content_imprint) > 1000 THEN 'long' ELSE t.content_imprint END AS topicImprint, "
-      + "t.publication_status_imprint AS topicImprintStatus, "
-      + "d.id AS sharedDppId, "
-      + "CASE WHEN CHAR_LENGTH(d.content) > 1000 THEN 'long' ELSE d.content END AS sharedDpp, "
-      + "d.publication_status AS sharedDppStatus, "
-      + "CASE WHEN CHAR_LENGTH(d.consent_text) > 1000 THEN 'long' ELSE d.consent_text END AS sharedConsent, "
-      + "i.id AS sharedImprintId, "
-      + "CASE WHEN CHAR_LENGTH(i.content) > 1000 THEN 'long' ELSE i.content END AS sharedImprint, "
-      + "i.publication_status AS sharedImprintStatus "
+  @Query(value = "SELECT a.tenant_id AS tenantId, a.id AS agencyId, t.topic_id AS topicId "
       + "FROM agency a JOIN agency_topic t ON t.agency_id = a.id "
       + "LEFT JOIN legal_text d ON d.id = t.dpp_id "
       + "LEFT JOIN legal_text i ON i.id = t.imprint_id "
-      + "WHERE a.is_offline = 0 AND a.delete_date IS NULL", nativeQuery = true)
+      + "WHERE a.is_offline = 0 AND a.delete_date IS NULL "
+      + "AND (a.content_dpp IS NOT NULL OR t.content_dpp IS NOT NULL OR d.content IS NOT NULL) "
+      + "AND (a.consent_text IS NOT NULL OR t.consent_text IS NOT NULL "
+      + "OR d.consent_text IS NOT NULL) "
+      + "AND (a.content_imprint IS NOT NULL OR t.content_imprint IS NOT NULL "
+      + "OR i.content IS NOT NULL) "
+      + "ORDER BY a.id, t.topic_id", nativeQuery = true)
   List<AvailableTopic> findAvailableAgencyTopics();
+
+  /** Native for the same reason as {@link #findAvailableAgencyTopics()}. */
+  @Query(value = "SELECT a.* FROM agency a WHERE a.id IN (:agencyIds)", nativeQuery = true)
+  List<Agency> findForLegalCheck(@Param("agencyIds") Collection<Long> agencyIds);
 
   Optional<Agency> findByIdAndDeleteDateNull(Long agencyId);
 
