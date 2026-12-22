@@ -466,6 +466,8 @@ public class AgencyAdminController implements AgencyadminApi {
   @Override
   public ResponseEntity<Void> changeAgencyType(
       Long agencyId, AgencyTypeRequestDTO agencyTypeRequestDTO) {
+    // Like every other change to one agency: a restricted admin only for agencies they administer.
+    legalAdminAccessGuard.assertRestrictedAdminOwnsAgency(agencyId);
     this.agencyAdminService.changeAgencyType(agencyId, agencyTypeRequestDTO);
     return new ResponseEntity<>(HttpStatus.OK);
   }
