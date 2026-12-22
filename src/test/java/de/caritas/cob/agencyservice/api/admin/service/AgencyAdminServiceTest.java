@@ -63,6 +63,8 @@ import org.jeasy.random.EasyRandom;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.InjectMocks;
@@ -922,15 +924,50 @@ class AgencyAdminServiceTest {
     var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
 
     verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+    verify(userAdminService, never()).stampCaseSharingBeforeSettingChange(any());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"CASE_HANDOVER, NONE", "NONE, CASE_HANDOVER", ", NONE"})
+  void updateAgency_Should_stampRunningCasesFirst_When_TheCaseSharingToggleChanges(
+      String before, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode after) {
+    var agency = agencyWithOwnMode(before, false);
+
+    saveOwnMode(agency, after);
+
+    verify(userAdminService).stampCaseSharingBeforeSettingChange(AGENCY_ID);
+    verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
   }
 
   @Test
-  void updateAgency_Should_notCallUserService_When_TheCentreIsAlreadyATeamCentre() {
+  void updateAgency_Should_refuseTheChange_When_UserServiceCannotStampTheRunningCases() {
+    var agency = agencyWithOwnMode("CASE_HANDOVER", false);
+    var unavailable = org.springframework.web.client.HttpServerErrorException.create(
+        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE, "unavailable",
+        org.springframework.http.HttpHeaders.EMPTY, new byte[0], null);
+    org.mockito.Mockito.doThrow(unavailable)
+        .when(userAdminService).stampCaseSharingBeforeSettingChange(AGENCY_ID);
+    var update = updateWithSettings(agency, new Settings().caseSharingMode(
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE));
+
+    // the exception leaves the @Transactional method, so the new setting is never committed
+    org.junit.jupiter.api.Assertions.assertThrows(
+        org.springframework.web.client.HttpServerErrorException.class,
+        () -> agencyAdminService.updateAgency(AGENCY_ID, update));
+
+    verify(caseSharingChangeRecorder, never()).recordIfEffectiveModelChanged(
+        any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any(),
+        org.mockito.ArgumentMatchers.anyBoolean(), any());
+  }
+
+  @Test
+  void updateAgency_Should_onlyStampRunningCases_When_TheCentreIsAlreadyATeamCentre() {
     var agency = agencyWithOwnMode("CASE_HANDOVER", true);
 
     var saved = saveOwnMode(agency, de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
 
     verify(userAdminService, never()).adaptRelatedConsultantsForChange(any(), any());
+    verify(userAdminService).stampCaseSharingBeforeSettingChange(AGENCY_ID);
     assertThat(saved.isTeamAgency(), is(true));
   }
 

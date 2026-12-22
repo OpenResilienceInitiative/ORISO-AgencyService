@@ -73,6 +73,14 @@ public class UserAdminServiceTest {
   }
 
   @Test
+  public void stampCaseSharingBeforeSettingChange_Should_callServicesCorrectly() {
+    this.userAdminService.stampCaseSharingBeforeSettingChange(1L);
+
+    verify(this.adminUserControllerApi).stampCaseSharingBeforeSettingChange(1L);
+    verify(this.apiClient, times(this.httpHeaders.size())).addDefaultHeader(any(), any());
+  }
+
+  @Test
   public void getConsultantsOfAgency_Should_callServicesCorrectly() {
     Long agencyId = 1L;
     int currentPage = 1;

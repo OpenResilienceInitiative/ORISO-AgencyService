@@ -52,6 +52,17 @@ public class UserAdminService {
                 .agencyType(AgencyTypeEnum.fromValue(agencyType)));
   }
 
+  /**
+   * Has UserService stamp the agency's cases that have no case sharing model yet with the setting
+   * that applies until this transaction commits (ORISO-UserService#1797). Throws, and so refuses
+   * the change, when UserService cannot establish that setting.
+   */
+  public void stampCaseSharingBeforeSettingChange(Long agencyId) {
+    var controllerApi = userAdminServiceApiControllerFactory.createControllerApi();
+    addDefaultHeaders(controllerApi.getApiClient());
+    controllerApi.stampCaseSharingBeforeSettingChange(agencyId);
+  }
+
   /** What deleting the agency would delete in UserService, as the caller sees it (#1524). */
   public AgencyDeletionPreviewDTO getAgencyDeletionPreview(Long agencyId) {
     var controllerApi = userAdminServiceApiControllerFactory.createControllerApi();
