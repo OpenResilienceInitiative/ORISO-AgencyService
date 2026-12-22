@@ -706,6 +706,26 @@ class AgencyAdminServiceTest {
   }
 
   @Test
+  void updateAgency_Should_RefuseAnActivation_When_TheCentreHasNoOwnLegalTexts() {
+    // ORISO-Frontend#3068
+    var agency = Agency.builder().id(AGENCY_ID).name("Locked").consultingTypeId(1).offline(true)
+        .build();
+    when(agencyRepository.findLockedById(AGENCY_ID)).thenReturn(Optional.of(agency));
+    when(agencyTopicRepository.findAllByAgencyId(AGENCY_ID))
+        .thenReturn(Lists.newArrayList(AgencyTopic.builder().agency(agency).topicId(1L).build()));
+    when(agencyRepository.save(any())).thenAnswer(call -> call.getArgument(0));
+    var update = new UpdateAgencyDTO().name("Locked").offline(false).external(false);
+
+    var exception = assertThrows(
+        de.caritas.cob.agencyservice.api.exception.httpresponses.InvalidOfflineStatusException.class,
+        () -> agencyAdminService.updateAgency(AGENCY_ID, update));
+
+    assertEquals(
+        de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason
+            .AGENCY_LEGAL_TEXTS_MISSING, exception.getHttpStatusExceptionReason());
+  }
+
+  @Test
   void updateAgency_Should_SaveAgencyChanges_WhenAgencyIsFoundAndDemographicsFeatureIsEnabled() {
     // given
     ReflectionTestUtils.setField(agencyAdminService, "featureDemographicsEnabled", true);

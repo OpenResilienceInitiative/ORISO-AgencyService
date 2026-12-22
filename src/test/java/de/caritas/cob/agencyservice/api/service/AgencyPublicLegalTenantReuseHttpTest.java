@@ -166,9 +166,9 @@ class AgencyPublicLegalTenantReuseHttpTest {
   @ParameterizedTest
   @ValueSource(strings = {"consulting-search", "tenant-topic-search", "white-spot"})
   void registrationAndWhiteSpotPathsBoundLegalReadsAndKeepTenantSentinels(String path) {
-    var first = agency(9L, 7L, 3);
+    var first = released(9L, 7L, 3);
     var agencies = path.equals("white-spot") ? List.of(first)
-        : List.of(first, agency(10L, 7L, 2), agency(11L, 8L, 2));
+        : List.of(first, released(10L, 7L, 2), released(11L, 8L, 2));
     var service = service(agencies, path.equals("white-spot"));
     if (path.equals("consulting-search")) {
       expectBatch(List.of(7L, 8L), List.of(tenantJson(8L, false, false, "LEGAL-8"),
@@ -182,17 +182,26 @@ class AgencyPublicLegalTenantReuseHttpTest {
     var result = path.equals("tenant-topic-search") ? service.getAgencies("12345", 1)
         : service.getAgencies(Optional.of("12345"), 1, Optional.empty());
     assertThat(result).hasSize(agencies.size());
-    agencies.forEach(agency -> assertLegal(agency,
-        agency.getTenantId() == 7L ? "LEGAL-7" : "LEGAL-8", LegalTextSourceLevel.TENANT));
+    // ORISO-Frontend#3068: only centres with their own texts are listed, so those are shown.
+    agencies.forEach(agency -> assertLegal(agency, "OWN", LegalTextSourceLevel.AGENCY));
+    server.verify();
+  }
+
+  @Test
+  void searchHidesACentreThatOnlyHasTheTextsOfItsTraeger() {
+    var service = service(List.of(agency(9L, 7L, 2)), false);
+
+    assertThat(service.getAgencies("12345", 1)).isEmpty();
+    assertThat(renderedLegal).isEmpty();
     server.verify();
   }
 
   @Test
   void registrationBatchesOnlineCandidatesAndReadsWhiteSpotOnlyWhenTheyAreInactive() {
-    var offline = agency(12L, 10L, 1);
+    var offline = released(12L, 10L, 1);
     offline.setOffline(true);
-    var fallback = agency(9L, 11L, 1);
-    var service = service(List.of(agency(10L, 7L, 1), offline, agency(11L, 8L, 1)),
+    var fallback = released(9L, 11L, 1);
+    var service = service(List.of(released(10L, 7L, 1), offline, released(11L, 8L, 1)),
         Optional.of(fallback));
     expectBatch(List.of(7L, 8L), List.of(
         "{\"id\":7,\"active\":false}", "{\"id\":8,\"active\":false}"));
@@ -201,14 +210,14 @@ class AgencyPublicLegalTenantReuseHttpTest {
     var result = service.getAgencies(Optional.of("12345"), 1, Optional.empty());
 
     assertThat(result).extracting(value -> value.getId()).containsExactly(9L);
-    assertLegal(fallback, "WHITE-SPOT", LegalTextSourceLevel.TENANT);
+    assertLegal(fallback, "OWN", LegalTextSourceLevel.AGENCY);
     server.verify();
   }
 
   @Test
   void registrationRetainsTheSingleReadFailureForAnOmittedTenant() {
-    var service = service(List.of(agency(10L, 7L, 1), agency(11L, 8L, 1)),
-        Optional.of(agency(9L, 11L, 1)));
+    var service = service(List.of(released(10L, 7L, 1), released(11L, 8L, 1)),
+        Optional.of(released(9L, 11L, 1)));
     expectBatch(List.of(7L, 8L), List.of(tenantJson(7L, false, false, "LEGAL-7")));
     server.expect(requestTo("http://tenant.test/tenant/public/id/8"))
         .andRespond(withServerError());
@@ -274,22 +283,14 @@ class AgencyPublicLegalTenantReuseHttpTest {
     server.verify();
   }
 
-  @ParameterizedTest
-  @ValueSource(booleans = {false, true})
-  @ExtendWith(OutputCaptureExtension.class)
-  void failedLegalSourceIsReadOnceAndRetainsTheExistingGap(boolean main, CapturedOutput output) {
-    final var agency = agency(9L, 7L, 3);
+  @Test
+  void aCentreWithItsOwnTextsIsListedWithoutReadingThePlatformSource() {
+    // ORISO-Frontend#3068: a failing MAIN source cannot touch a listed centre any more.
+    final var agency = released(9L, 7L, 3);
     singleDomain(false);
-    // The own tenant read also carries the Träger operational status, so it must succeed for the
-    // centre to be offered at all; only the separate MAIN legal source may fail into a gap.
     expect("id/7", 7L, true, true, "OWN-7");
-    server.expect(requestTo("http://tenant.test/tenant/public/main"))
-        .andRespond(withServerError().body("PRIVATE_PROVIDER_RESPONSE_SENTINEL"));
-    var response = service(List.of(agency), false).getAgencies("12345", 1);
-    assertThat(response).hasSize(1);
-    assertThat(renderedLegal).hasSize(6);
-    assertThat(renderedLegal.values()).allMatch(value -> !value.isPresent());
-    assertThat(output.getAll()).doesNotContain("PRIVATE_PROVIDER_RESPONSE_SENTINEL");
+    assertThat(service(List.of(agency), false).getAgencies("12345", 1)).hasSize(1);
+    assertLegal(agency, "OWN", LegalTextSourceLevel.AGENCY);
     server.verify();
   }
 
@@ -298,7 +299,7 @@ class AgencyPublicLegalTenantReuseHttpTest {
   void failedOwnTenantReadLeavesTraegerStatusUnknownAndOffersNoCentre(CapturedOutput output) {
     server.expect(requestTo("http://tenant.test/tenant/public/id/7"))
         .andRespond(withServerError().body("PRIVATE_PROVIDER_RESPONSE_SENTINEL"));
-    var service = service(List.of(agency(9L, 7L, 3)), false);
+    var service = service(List.of(released(9L, 7L, 3)), false);
     assertThatThrownBy(() -> service.getAgencies("12345", 1))
         .isInstanceOf(ServiceUnavailableException.class);
     assertThat(renderedLegal).isEmpty();
@@ -313,7 +314,7 @@ class AgencyPublicLegalTenantReuseHttpTest {
     expect("id/7", 7L, true, true, "OWN-7");
     server.expect(requestTo("http://tenant.test/tenant/public/main"))
         .andRespond(withSuccess("", MediaType.APPLICATION_JSON));
-    assertThat(service(List.of(agency), false).getAgencies("12345", 1)).hasSize(1);
+    assertThat(service(List.of(agency), false).getAgencies(List.of(9L))).hasSize(1);
     assertThat(renderedLegal).hasSize(6);
     assertThat(renderedLegal.values()).allMatch(value -> !value.isPresent());
     server.verify();
@@ -323,7 +324,7 @@ class AgencyPublicLegalTenantReuseHttpTest {
   void emptyOwnTenantReadIsMissingStatusAuthorityAndOffersNoCentre() {
     server.expect(requestTo("http://tenant.test/tenant/public/id/7"))
         .andRespond(withSuccess("", MediaType.APPLICATION_JSON));
-    var service = service(List.of(agency(9L, 7L, 3)), false);
+    var service = service(List.of(released(9L, 7L, 3)), false);
     assertThatThrownBy(() -> service.getAgencies("12345", 1))
         .isInstanceOf(TenantService.MissingOperationalTenantException.class);
     assertThat(renderedLegal).isEmpty();
@@ -358,6 +359,16 @@ class AgencyPublicLegalTenantReuseHttpTest {
       agency.getAgencyTopics().add(AgencyTopic.builder()
           .id(id * 100 + i).topicId(id * 100 + i).agency(agency).build());
     }
+    return agency;
+  }
+
+  /** A centre with its own published texts: only such a centre is listed (ORISO-Frontend#3068). */
+  private Agency released(long id, Long tenant, int departments) {
+    var agency = agency(id, tenant, departments);
+    agency.getAgencyTopics().getFirst().setTopicId(1L);
+    agency.setContentDpp("{\"de\":\"OWN privacy\"}");
+    agency.setContentImprint("{\"de\":\"OWN imprint\"}");
+    agency.setConsentText("{\"de\":\"OWN consent\"}");
     return agency;
   }
 
