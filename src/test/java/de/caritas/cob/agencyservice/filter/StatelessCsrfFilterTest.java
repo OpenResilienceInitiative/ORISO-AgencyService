@@ -41,18 +41,18 @@ class StatelessCsrfFilterTest {
   }
 
   @Test
-  void matches_ShouldNotRequireCsrf_WhenWhitelistedPathIsRequested() {
+  void matches_ShouldRequireCsrfForDocumentationWrites() {
     MockHttpServletRequest request = request("POST", "/swagger-ui/index.html");
 
-    assertThat(matcher.matches(request)).isFalse();
+    assertThat(matcher.matches(request)).isTrue();
   }
 
   @Test
-  void matches_ShouldMatchWhitelistAgainstPathWithinContext() {
+  void matches_ShouldRequireCsrfForDocumentationWritesWithinContext() {
     MockHttpServletRequest request = request("POST", "/agency-service/swagger-ui/index.html");
     request.setContextPath("/agency-service");
 
-    assertThat(matcher.matches(request)).isFalse();
+    assertThat(matcher.matches(request)).isTrue();
   }
 
   @Test

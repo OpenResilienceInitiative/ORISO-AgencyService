@@ -142,6 +142,13 @@ public interface AgencyRepository extends JpaRepository<Agency, Long> {
       @Param("updateDate") java.time.LocalDateTime updateDate);
 
   @Modifying(clearAutomatically = true, flushAutomatically = true)
+  @Query("UPDATE Agency a SET a.matrixUserId = :matrixUserId, a.matrixAccountProvisioned = true "
+      + "WHERE a.id = :agencyId AND a.matrixUserId IS NULL AND a.matrixPassword IS NULL "
+      + "AND a.matrixAccountProvisioned = false")
+  int recordMatrixIdentity(
+      @Param("agencyId") Long agencyId, @Param("matrixUserId") String matrixUserId);
+
+  @Modifying(clearAutomatically = true, flushAutomatically = true)
   @Query("UPDATE Agency a SET a.matrixUserId = :matrixUserId, a.matrixPassword = :matrixPassword, "
       + "a.matrixAccountProvisioned = true WHERE a.id = :agencyId")
   int updateMatrixCredentials(
