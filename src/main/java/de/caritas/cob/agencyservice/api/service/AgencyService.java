@@ -93,6 +93,10 @@ public class AgencyService {
   private final @NonNull LegalTextInheritanceResolver legalTextInheritanceResolver;
 
 
+  // Enable only after every running and rollback reader understands the completion marker.
+  @Value("${service.encryption.agency-matrix-identity-only:false}")
+  private boolean matrixIdentityOnly;
+
   @Value("${feature.demographics.enabled}")
   private boolean demographicsFeatureEnabled;
 
@@ -313,9 +317,15 @@ public class AgencyService {
         log.warn("Matrix provisioning returned incomplete credentials for agency {}", agency.getId());
         return Optional.empty();
       }
-      var encryptedPassword = matrixPasswordCipher.encrypt(creds.getPassword());
-      int updatedRows = agencyRepository.updateMatrixCredentials(
-          agency.getId(), provisionedMatrixUserId, encryptedPassword);
+      String encryptedPassword = null;
+      int updatedRows;
+      if (matrixIdentityOnly) {
+        updatedRows = agencyRepository.recordMatrixIdentity(agency.getId(), provisionedMatrixUserId);
+      } else {
+        encryptedPassword = matrixPasswordCipher.encrypt(creds.getPassword());
+        updatedRows = agencyRepository.updateMatrixCredentials(
+            agency.getId(), provisionedMatrixUserId, encryptedPassword);
+      }
       if (updatedRows != 1) {
         log.warn("Matrix provisioning completed but no agency row was updated for agency {}",
             agency.getId());

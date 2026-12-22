@@ -100,6 +100,26 @@ class AgencyServiceMatrixCredentialsTest {
   }
 
   @Test
+  void identityOnlyModeRecordsCompletionWithoutRetainingTheNewPassword() {
+    org.springframework.test.util.ReflectionTestUtils.setField(agencyService, "matrixIdentityOnly", true);
+    var agency = Agency.builder().id(9L).name("Test agency").consultingTypeId(1).build();
+    when(agencyRepository.findById(9L)).thenReturn(Optional.of(agency));
+    when(matrixProvisioningService.ensureAgencyAccount("agency-9", "Test agency"))
+        .thenReturn(Optional.of(
+            new MatrixProvisioningService.MatrixCredentials("@agency:matrix", "synthetic")));
+    when(agencyRepository.recordMatrixIdentity(9L, "@agency:matrix")).thenReturn(1);
+
+    var credentials = agencyService.provisionMatrixCredentials(9L).orElseThrow();
+
+    assertThat(agency.isMatrixAccountProvisioned()).isTrue();
+    assertThat(agency.getMatrixPassword()).isNull();
+    assertThat(agencyService.provisionMatrixCredentials(9L)).contains(credentials);
+    verify(matrixProvisioningService).ensureAgencyAccount("agency-9", "Test agency");
+    verify(agencyRepository).recordMatrixIdentity(9L, "@agency:matrix");
+    verifyNoInteractions(matrixPasswordCipher);
+  }
+
+  @Test
   void existingAccountProvisionResponseDoesNotDecryptOrRotatePassword() {
     var agency = Agency.builder().id(7L).name("Synthetic centre").consultingTypeId(1).matrixUserId("@agency:matrix")
         .matrixPassword("enc:unreadable-with-current-key").build();
