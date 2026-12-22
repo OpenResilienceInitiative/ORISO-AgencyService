@@ -669,7 +669,9 @@ public class AgencyAdminService {
    * teamAgency}), and only the type change marks the counsellors and stamps the running cases. So
    * choosing Teamberatung makes the centre a team centre, and leaving Teamberatung makes it a
    * default centre again, through the same UserService call as {@link #changeAgencyType}. Any other
-   * change leaves the type alone: a legacy centre with both on keeps its type.
+   * change leaves the type alone: a legacy centre with both on keeps its type. It still has
+   * UserService stamp the cases without a model first (ORISO-UserService#1797), so running cases
+   * keep the setting they were created under. If UserService refuses, the whole update rolls back.
    */
   private void alignTeamAgencyWithOwnCaseSharingMode(
       Agency agency, AgencyCaseSharingMode storedMode) {
@@ -677,15 +679,14 @@ public class AgencyAdminService {
     if (ownMode == storedMode) {
       return;
     }
-    boolean team;
+    boolean team = agency.isTeamAgency();
     if (ownMode == AgencyCaseSharingMode.TEAM_COUNSELLING) {
       team = true;
     } else if (storedMode == AgencyCaseSharingMode.TEAM_COUNSELLING) {
       team = false;
-    } else {
-      return;
     }
     if (team == agency.isTeamAgency()) {
+      userAdminService.stampCaseSharingBeforeSettingChange(agency.getId());
       return;
     }
     // UserService stamps the running cases with the pre-switch mode, which it still reads: this
