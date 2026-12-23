@@ -116,8 +116,9 @@ class AgencyLegalPresenceMariaDbIT {
     when(tenants.getRestrictedTenantDataByTenantId(TENANT_ID))
         .thenReturn(new RestrictedTenantDTO().id(TENANT_ID).active(true));
     jdbc.update("""
-        insert into agency (id, id_old, tenant_id, name, consulting_type, content_dpp, content_imprint)
-        values (?,?,?,'Synthetic centre',?,?,?)
+        insert into agency (id, id_old, tenant_id, name, consulting_type, content_dpp, content_imprint,
+            consent_text)
+        values (?,?,?,'Synthetic centre',?,?,?,'{"de":"Synthetic consent"}')
         """, AGENCY_ID, AGENCY_ID, TENANT_ID, CONSULTING_TYPE, PRIVACY, IMPRINT);
     jdbc.update("""
         insert into agency_postcode_range (id, agency_id, postcode_from, postcode_to)

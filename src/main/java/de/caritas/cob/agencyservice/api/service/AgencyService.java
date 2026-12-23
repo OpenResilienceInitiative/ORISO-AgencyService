@@ -29,6 +29,7 @@ import de.caritas.cob.agencyservice.api.repository.agencytopic.PublicationStatus
 import de.caritas.cob.agencyservice.api.repository.legaltext.LegalText;
 import de.caritas.cob.agencyservice.api.tenant.TenantContext;
 import de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model.ExtendedConsultingTypeResponseDTO;
+import de.caritas.cob.agencyservice.api.service.legal.AgencyLegalPublicationGate;
 import de.caritas.cob.agencyservice.api.service.legal.LegalTextInheritanceResolver;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
 import de.caritas.cob.agencyservice.api.service.legal.DepartmentLegalPublicationState;
@@ -36,6 +37,10 @@ import de.caritas.cob.agencyservice.api.service.matrix.MatrixProvisioningService
 import de.caritas.cob.agencyservice.api.service.matrix.AgencyMatrixPasswordCipher;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.ArrayList;
 
 import java.util.Collections;
@@ -70,6 +75,9 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Slf4j
 public class AgencyService {
+
+  /** Most centres whose full legal texts are loaded at once for a topic list. */
+  private static final int LEGAL_CHECK_BATCH = 100;
 
   @Qualifier("agencyTenantUnawareRepository")
   @Autowired
@@ -172,7 +180,7 @@ public class AgencyService {
         agencies.stream().filter(agency -> !agency.isOffline())));
     var mainTenant = requestMainTenantLookup();
     var agencyResponseDTOs = convertToFullAgencyResponses(
-        operationalAgencies(agencies, ownTenant), ownTenant, mainTenant);
+        operationalAgencies(agencies, ownTenant, topicId), ownTenant, mainTenant);
 
     var mutableResponseDTO = Lists.newArrayList(agencyResponseDTOs);
 
@@ -190,25 +198,60 @@ public class AgencyService {
     var ownTenant = requestTenantLookup();
     var mainTenant = requestMainTenantLookup();
     return convertToFullAgencyResponses(
-        operationalAgencies(agencies, ownTenant), ownTenant, mainTenant);
+        operationalAgencies(agencies, ownTenant, Optional.of(topicId)), ownTenant, mainTenant);
   }
 
   /**
    * Topic ids with at least one online, non-deleted agency of an available Träger, read from the
    * same repository as the public search (every Träger in single-domain mode), so registration
    * offers exactly the topics the search can serve. A Träger whose data cannot be read is skipped
-   * instead of failing the whole list.
+   * instead of failing the whole list. A topic counts only where the centre published its own
+   * three legal texts for it (ORISO-Frontend#3068), exactly like the search.
    */
   public List<Integer> getAvailableTopicIdsForRegistration() {
-    var topics = getAgencyRepositoryForSearch().findAvailableAgencyTopics();
+    var repository = getAgencyRepositoryForSearch();
+    var topics = repository.findAvailableAgencyTopics();
     var available = availableTenants(topics.stream().map(AgencyRepository.AvailableTopic::getTenantId)
         .filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new)));
-    return topics.stream()
+    return legallyReleasedTopicIds(repository, topics.stream()
         .filter(topic -> topic.getTenantId() == null || available.contains(topic.getTenantId()))
-        .map(topic -> Math.toIntExact(topic.getTopicId()))
-        .distinct()
-        .sorted()
-        .toList();
+        .toList());
+  }
+
+  /**
+   * The topics that at least one candidate centre may offer, by the same gate and the same full
+   * texts as the search (ORISO-Frontend#3068). The documents are large, so centres are loaded in
+   * growing batches and only while a topic is still open.
+   */
+  private static List<Integer> legallyReleasedTopicIds(
+      AgencyRepository repository, List<AgencyRepository.AvailableTopic> candidates) {
+    Map<Long, Deque<Long>> openTopics = new TreeMap<>();
+    candidates.forEach(candidate -> openTopics
+        .computeIfAbsent(candidate.getTopicId(), id -> new ArrayDeque<>())
+        .add(candidate.getAgencyId()));
+    Set<Long> released = new TreeSet<>();
+    Set<Long> checked = new HashSet<>();
+    for (int perTopic = 1; !openTopics.isEmpty();
+        perTopic = Math.min(perTopic * 2, LEGAL_CHECK_BATCH)) {
+      Set<Long> batch = new LinkedHashSet<>();
+      for (var centres : openTopics.values()) {
+        for (int i = 0; i < perTopic && !centres.isEmpty() && batch.size() < LEGAL_CHECK_BATCH; i++) {
+          var centre = centres.poll();
+          if (checked.add(centre)) {
+            batch.add(centre);
+          }
+        }
+      }
+      if (!batch.isEmpty()) {
+        repository.findForLegalCheck(batch).stream()
+            .flatMap(agency -> agency.getAgencyTopics().stream())
+            .filter(AgencyLegalPublicationGate::isReleased)
+            .forEach(topic -> released.add(topic.getTopicId()));
+      }
+      openTopics.entrySet().removeIf(
+          topic -> released.contains(topic.getKey()) || topic.getValue().isEmpty());
+    }
+    return released.stream().map(Math::toIntExact).toList();
   }
 
   private Set<Long> availableTenants(Set<Long> tenantIds) {
@@ -259,18 +302,16 @@ public class AgencyService {
         agencies.stream().filter(agency -> !agency.isOffline())));
     var mainTenant = requestMainTenantLookup();
     return convertToFullAgencyResponses(
-        operationalAgencies(agencies, ownTenant), ownTenant, mainTenant);
+        operationalAgencies(agencies, ownTenant, Optional.of(topicId)), ownTenant, mainTenant);
   }
 
   public List<Integer> getAgenciesTopics() {
     Map<Long, Boolean> tenantInactive = new HashMap<>();
-    return agencyRepository.findAvailableAgencyTopics().stream()
-        .filter(topic -> !tenantInactive.computeIfAbsent(
-            topic.getTenantId(), tenantService::isTenantInactive))
-        .map(topic -> Math.toIntExact(topic.getTopicId()))
-        .distinct()
-        .sorted()
-        .toList();
+    return legallyReleasedTopicIds(agencyRepository,
+        agencyRepository.findAvailableAgencyTopics().stream()
+            .filter(topic -> !tenantInactive.computeIfAbsent(
+                topic.getTenantId(), tenantService::isTenantInactive))
+            .toList());
   }
 
   @Transactional
@@ -519,7 +560,7 @@ public class AgencyService {
         getAgencyRepositoryForSearch().findByIdAndDeleteDateNull(
             Long.valueOf(whiteSpot.getWhiteSpotAgencyId()))
             .filter(agency -> !agency.isOffline() && !isTenantInactive(agency, ownTenant))
-            .filter(agency -> topicId.isEmpty() || carriesTopic(agency, topicId.get()))
+            .filter(agency -> isLegallyReleased(agency, topicId))
             .ifPresent(agency -> agencyResponseDTOs.add(
                 convertToFullAgencyResponseDTO(agency, ownTenant, mainTenant)));
       } catch (NumberFormatException nfEx) {
@@ -529,16 +570,21 @@ public class AgencyService {
     }
   }
 
-  private static boolean carriesTopic(Agency agency, int topicId) {
-    return agency.getAgencyTopics() != null && agency.getAgencyTopics().stream()
-        .anyMatch(agencyTopic -> agencyTopic.getTopicId() != null
-            && agencyTopic.getTopicId() == topicId);
+  /**
+   * ORISO-Frontend#3068: without its own three published legal texts a centre is not offered; a
+   * topic search needs them for that very topic.
+   */
+  private static boolean isLegallyReleased(Agency agency, Optional<Integer> topicId) {
+    return topicId
+        .map(id -> AgencyLegalPublicationGate.isReleasedForTopic(agency, id.longValue()))
+        .orElseGet(() -> AgencyLegalPublicationGate.isReleased(agency));
   }
 
-  private List<Agency> operationalAgencies(
-      List<Agency> agencies, Function<Agency, RestrictedTenantDTO> ownTenant) {
+  private List<Agency> operationalAgencies(List<Agency> agencies,
+      Function<Agency, RestrictedTenantDTO> ownTenant, Optional<Integer> topicId) {
     return agencies.stream()
         .filter(agency -> !agency.isOffline())
+        .filter(agency -> isLegallyReleased(agency, topicId))
         .filter(agency -> !isTenantInactive(agency, ownTenant))
         .toList();
   }
@@ -697,6 +743,8 @@ public class AgencyService {
         // #374: new sessions and counsellor assignments follow the effective case sharing mode
         .teamAgency(AgencyCaseSharingResolver.isTeamCounselling(settings.getCaseSharing()))
         .offline(offline)
+        .legalTextsMissing(!AgencyLegalPublicationGate.isReleased(agency))
+        .legallyBlockedTopicIds(AgencyLegalPublicationGate.blockedTopicIds(agency))
         .tenantId(agency.getTenantId())
         .consultingType(agency.getConsultingTypeId())
         .agencySpecificPrivacy(renderedAgencySpecificPrivacy)
@@ -763,6 +811,9 @@ public class AgencyService {
 
   private FullAgencyResponseDTO convertToFullAgencyResponseDTO(Agency agency,
       Function<Agency, RestrictedTenantDTO> ownTenant, Supplier<RestrictedTenantDTO> mainTenant) {
+    // Only offered centres get here; a topic whose legal texts are missing is not on offer.
+    var releasedTopics = agency.getAgencyTopics().stream()
+        .filter(AgencyLegalPublicationGate::isReleased).toList();
     return new FullAgencyResponseDTO()
         .id(agency.getId())
         .name(agency.getName())
@@ -775,11 +826,12 @@ public class AgencyService {
         .consultingType(agency.getConsultingTypeId())
         .url(agency.getUrl())
         .external(agency.isExternal())
+        .legalTextsMissing(false)
         .demographics(getDemographics(agency))
         .tenantId(agency.getTenantId())
-        .topicIds(agency.getAgencyTopics().stream().map(AgencyTopic::getTopicId).toList())
+        .topicIds(releasedTopics.stream().map(AgencyTopic::getTopicId).toList())
         .departments(
-            agency.getAgencyTopics().stream()
+            releasedTopics.stream()
                 .map(topic -> convertToAgencyDepartmentDTO(topic, agency, ownTenant, mainTenant))
                 .toList())
         .agencyLogo(agency.getAgencyLogo())
@@ -818,6 +870,7 @@ public class AgencyService {
         .topicId(agencyTopic.getTopicId())
         .hasPublishedDpp(hasPublishedDpp(agencyTopic, ownTenant, mainTenant))
         .hasPublishedImprint(hasPublishedImprint(agencyTopic, ownTenant, mainTenant))
+        .legalTextsMissing(!AgencyLegalPublicationGate.isReleased(agencyTopic))
         .openingHours(resolve(agencyTopic.getOpeningHours(), agency.getOpeningHours()))
         .phoneExtension(agencyTopic.getPhoneExtension())
         .floorLocation(resolve(agencyTopic.getFloorLocation(), agency.getFloorBuilding()));
@@ -848,13 +901,15 @@ public class AgencyService {
    */
   private boolean hasPublishedDpp(AgencyTopic agencyTopic,
       Function<Agency, RestrictedTenantDTO> ownTenant, Supplier<RestrictedTenantDTO> mainTenant) {
-    return legalTextInheritanceResolver.resolveDppForList(agencyTopic, ownTenant, mainTenant).isPresent();
+    return legalTextInheritanceResolver.resolveDppForList(agencyTopic, ownTenant, mainTenant)
+        .withoutPlatformText().isPresent();
   }
 
   /** Same fix for the imprint half — an inherited imprint is reachable and must be reported so. */
   private boolean hasPublishedImprint(AgencyTopic agencyTopic,
       Function<Agency, RestrictedTenantDTO> ownTenant, Supplier<RestrictedTenantDTO> mainTenant) {
-    return legalTextInheritanceResolver.resolveImprintForList(agencyTopic, ownTenant, mainTenant).isPresent();
+    return legalTextInheritanceResolver.resolveImprintForList(agencyTopic, ownTenant, mainTenant)
+        .withoutPlatformText().isPresent();
   }
 
   private DemographicsDTO getDemographics(Agency agency) {

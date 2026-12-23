@@ -405,6 +405,21 @@ components:
         offline:
           type: boolean
           example: "false"
+        legalTextsMissing:
+          type: boolean
+          description: >-
+            true if the centre is blocked for new counselling because it has not published its own
+            privacy policy, imprint and consent text for any of its topics (ORISO-Frontend#3068).
+            Counselling that already began continues.
+          example: false
+        legallyBlockedTopicIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: >-
+            Topics of the centre that are blocked for the same reason. Set where a centre is read
+            by its id; the public search does not return such topics at all.
         consultingType:
           type: integer
           example: 0
@@ -492,8 +507,8 @@ components:
           type: boolean
           description: >-
             true if a data privacy policy is in force for this department at ALL, resolved across
-            the four ADR-021 levels (Fachbereich -> Beratungsstelle -> Träger -> platform
-            operator) - i.e. exactly when
+            the ADR-021 levels (Fachbereich -> Beratungsstelle -> Träger; the platform operator's
+            text never counts, ORISO-Frontend#3068) - i.e. exactly when
             `GET /agencies/{agencyId}/topics/{topicId}/legal` returns dpp content.
 
             This deliberately differs from the same-named field on the admin
@@ -505,8 +520,15 @@ components:
         hasPublishedImprint:
           type: boolean
           description: >-
-            true if an imprint is in force for this department at ALL, resolved across the four
-            ADR-021 levels. Same "in force" vs. "of its own" distinction as hasPublishedDpp.
+            true if an imprint is in force for this department at ALL, resolved across the
+            same levels. Same "in force" vs. "of its own" distinction as hasPublishedDpp.
+          example: false
+        legalTextsMissing:
+          type: boolean
+          description: >-
+            true if this department is blocked for new counselling because the centre has not
+            published its own privacy policy, imprint and consent text for it. Inherited Träger or
+            platform texts do not count (ORISO-Frontend#3068).
           example: false
         openingHours:
           type: string
@@ -546,8 +568,9 @@ components:
           nullable: true
           description: >-
             The wording in force as a JSON language->HTML map string, with the server-owned
-            placeholders already substituted. Null when nothing is authored on any of the four
-            levels. Drafts are never exposed.
+            placeholders already substituted. Null when neither the centre nor its Träger authored
+            one; the platform operator's text is never served here (ORISO-Frontend#3068). Drafts
+            are never exposed.
         consentText:
           type: string
           nullable: true

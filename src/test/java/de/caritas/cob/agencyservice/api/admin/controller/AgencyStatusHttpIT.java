@@ -221,6 +221,38 @@ public class AgencyStatusHttpIT {
   }
 
   @Test
+  @Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements = {
+      AgencyStatusHttpIT.TOPIC_OF_883,
+      "UPDATE agency SET is_offline=1, consent_text=NULL WHERE id=883"}, config =
+      @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
+          org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
+  public void activationWithoutOwnLegalTextsIsRefusedInTheRequestedLanguage() throws Exception {
+    // ORISO-Frontend#3068
+    mvc.perform(update(883L, false).locale(java.util.Locale.ENGLISH))
+        .andExpect(status().isBadRequest())
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+            .header().string("X-Reason", "AGENCY_LEGAL_TEXTS_MISSING"))
+        .andExpect(jsonPath("$.field").value("offline"));
+    mvc.perform(read(883L)).andExpect(status().isOk())
+        .andExpect(jsonPath("$._embedded.offline").value(true))
+        .andExpect(jsonPath("$._embedded.restrictions[1]").value("legal_texts_missing"))
+        .andExpect(jsonPath("$._embedded.missingLegalTexts[0]").value("CONSENT"));
+  }
+
+  @Test
+  @Sql(value = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements = {
+      AgencyStatusHttpIT.TOPIC_OF_883, "UPDATE agency SET content_imprint=NULL WHERE id=883"},
+      config = @org.springframework.test.context.jdbc.SqlConfig(transactionMode =
+          org.springframework.test.context.jdbc.SqlConfig.TransactionMode.ISOLATED))
+  public void anOnlineCentreWithoutOwnLegalTextsIsReportedAsNotActive() throws Exception {
+    mvc.perform(read(883L)).andExpect(status().isOk())
+        .andExpect(jsonPath("$._embedded.offline").value(false))
+        .andExpect(jsonPath("$._embedded.ownActive").value(true))
+        .andExpect(jsonPath("$._embedded.active").value(false))
+        .andExpect(jsonPath("$._embedded.restrictions[0]").value("legal_texts_missing"));
+  }
+
+  @Test
   public void pausedAgencyWithTopicCanBeActivatedAgain() throws Exception {
     mvc.perform(update(883L, true)).andExpect(status().isOk());
     mvc.perform(update(883L, false)).andExpect(status().isOk())

@@ -4,10 +4,12 @@ import de.caritas.cob.agencyservice.api.admin.validation.AgencyValidator;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.ConflictException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.InternalServerErrorException;
+import de.caritas.cob.agencyservice.api.exception.httpresponses.InvalidOfflineStatusException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.NotFoundException;
 import de.caritas.cob.agencyservice.api.model.AgencyStatusResponseDTO;
 import de.caritas.cob.agencyservice.api.model.UpdateAgencyDTO;
 import de.caritas.cob.agencyservice.api.repository.agency.AgencyRepository;
+import de.caritas.cob.agencyservice.api.service.legal.AgencyLegalPublicationGate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import lombok.NonNull;
@@ -52,6 +54,10 @@ public class AgencyStatusService {
     }
     if (changed && active) {
       agencyValidator.validate(agencyId, statusOnly().offline(false));
+      if (!AgencyLegalPublicationGate.isReleased(agency)) {
+        throw new InvalidOfflineStatusException(
+            HttpStatusExceptionReason.AGENCY_LEGAL_TEXTS_MISSING);
+      }
     }
     if (changed) {
       if (agencyRepository.updateOfflineStatus(agencyId, offline,

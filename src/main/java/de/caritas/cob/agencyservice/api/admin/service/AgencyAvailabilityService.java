@@ -2,8 +2,10 @@ package de.caritas.cob.agencyservice.api.admin.service;
 
 import de.caritas.cob.agencyservice.api.model.AgencyAdminResponseDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyStatusResponseDTO;
+import de.caritas.cob.agencyservice.api.model.AgencyStatusResponseDTO.MissingLegalTextsEnum;
 import de.caritas.cob.agencyservice.api.repository.agency.Agency;
 import de.caritas.cob.agencyservice.api.service.TenantService;
+import de.caritas.cob.agencyservice.api.service.legal.AgencyLegalPublicationGate;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -67,10 +69,18 @@ public class AgencyAvailabilityService {
     if (tenantActive == null) {
       restrictions.add("tenant_status_unknown");
     }
-    Boolean active = agency.getDeleteDate() != null || !ownActive
+    // ORISO-Frontend#3068: hidden from help-seekers until the centre published its own legal texts.
+    boolean legallyReleased = AgencyLegalPublicationGate.isReleased(agency);
+    if (!legallyReleased) {
+      restrictions.add(AgencyLegalPublicationGate.RESTRICTION);
+    }
+    Boolean active = agency.getDeleteDate() != null || !ownActive || !legallyReleased
         ? Boolean.FALSE : tenantActive;
     return new AgencyStatusResponseDTO().agencyId(agency.getId()).active(active)
-        .ownActive(ownActive).tenantActive(tenantActive).restrictions(restrictions);
+        .ownActive(ownActive).tenantActive(tenantActive).restrictions(restrictions)
+        .missingLegalTexts(AgencyLegalPublicationGate.missingTexts(agency).stream()
+            .map(text -> MissingLegalTextsEnum.valueOf(text.name())).toList())
+        .legallyBlockedTopicIds(AgencyLegalPublicationGate.blockedTopicIds(agency));
   }
 
   public static void enrich(AgencyAdminResponseDTO dto, AgencyStatusResponseDTO status) {
@@ -78,5 +88,8 @@ public class AgencyAvailabilityService {
     dto.setOwnActive(status.getOwnActive());
     dto.setTenantActive(status.getTenantActive());
     dto.setRestrictions(status.getRestrictions());
+    dto.setMissingLegalTexts(status.getMissingLegalTexts().stream()
+        .map(text -> AgencyAdminResponseDTO.MissingLegalTextsEnum.valueOf(text.name())).toList());
+    dto.setLegallyBlockedTopicIds(status.getLegallyBlockedTopicIds());
   }
 }

@@ -35,7 +35,8 @@ public class DepartmentLegalService {
   private final @NonNull PublicLegalTextRenderer publicLegalTextRenderer;
 
   /**
-   * Loads the legal texts in force for the department, resolved across all four ADR-021 levels.
+   * Loads the legal texts in force for the department, resolved across the ADR-021 levels. The
+   * platform operator's text is never served as the centre's (ORISO-Frontend#3068).
    *
    * @throws NotFoundException when the (agency, topic) pairing does not exist or the agency is
    *     deleted
@@ -52,9 +53,9 @@ public class DepartmentLegalService {
     // ADR-021 decision 5: substitute what the server owns, leave {{legal_links}} for the client.
     return new DepartmentLegalView(
         publicLegalTextRenderer.render(
-            legalTextInheritanceResolver.resolveDpp(department), department),
+            legalTextInheritanceResolver.resolveDpp(department).withoutPlatformText(), department),
         publicLegalTextRenderer.render(
-            legalTextInheritanceResolver.resolveImprint(department), department));
+            legalTextInheritanceResolver.resolveImprint(department).withoutPlatformText(), department));
   }
 
   /**
@@ -67,7 +68,7 @@ public class DepartmentLegalService {
    */
   @Transactional(readOnly = true)
   public boolean hasResolvableDpp(AgencyTopic department) {
-    return legalTextInheritanceResolver.resolveDpp(department).isPresent();
+    return legalTextInheritanceResolver.resolveDpp(department).withoutPlatformText().isPresent();
   }
 
   private void assertAgencyIsNotDeleted(Agency agency) {

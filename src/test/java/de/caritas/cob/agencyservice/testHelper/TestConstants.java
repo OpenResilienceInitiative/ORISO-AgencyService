@@ -155,7 +155,7 @@ public class TestConstants {
   public static final Long AGENCY_ID = 98L;
   public static final String AGENCY_NAME = "Test agency";
   public static final String AGENCY_DESCRIPTION = "Test description";
-  public static final Agency AGENCY_SUCHT = Agency.builder()
+  public static final Agency AGENCY_SUCHT = LegallyReleasedAgency.builder()
       .id(AGENCY_ID)
       .name(AGENCY_NAME)
       .description(AGENCY_DESCRIPTION)
@@ -174,7 +174,7 @@ public class TestConstants {
       .agency(AGENCY_SUCHT)
       .build();
 
-  public static final Agency AGENCY_SEARCH_WITH_TOPICS = Agency.builder()
+  public static final Agency AGENCY_SEARCH_WITH_TOPICS = LegallyReleasedAgency.builder()
       .id(AGENCY_ID)
       .name(AGENCY_NAME)
       .description(AGENCY_DESCRIPTION)
@@ -189,7 +189,7 @@ public class TestConstants {
 
   public static final Integer TOPIC_SUCHT = 1;
 
-  public static final Agency AGENCY_KREUZBUND = Agency.builder()
+  public static final Agency AGENCY_KREUZBUND = LegallyReleasedAgency.builder()
       .id(AGENCY_ID)
       .name(AGENCY_NAME)
       .description(AGENCY_DESCRIPTION)
@@ -201,7 +201,7 @@ public class TestConstants {
       .isExternal(false)
       .build();
   public static final Agency AGENCY_ONLINE_U25 =
-      Agency.builder()
+      LegallyReleasedAgency.builder()
           .id(AGENCY_ID)
           .name(AGENCY_NAME)
           .description(AGENCY_DESCRIPTION)
@@ -212,7 +212,7 @@ public class TestConstants {
           .offline(false)
           .isExternal(false)
           .build();
-  public static final Agency AGENCY_OFFLINE = Agency.builder()
+  public static final Agency AGENCY_OFFLINE = LegallyReleasedAgency.builder()
       .id(AGENCY_ID)
       .name(AGENCY_NAME)
       .description(AGENCY_DESCRIPTION)

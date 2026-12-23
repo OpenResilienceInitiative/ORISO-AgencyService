@@ -2306,6 +2306,20 @@ components:
           items:
             type: string
           description: Independent centre, parent or unknown-authority restrictions.
+        missingLegalTexts:
+          type: array
+          items:
+            type: string
+            enum: [ PRIVACY, IMPRINT, CONSENT ]
+          description: >-
+            Texts the centre has not published itself for at least one of its topics. The
+            restriction legal_texts_missing is set while no topic has all three.
+        legallyBlockedTopicIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: Topics hidden from help-seekers because one of their legal texts is missing.
         offline:
           type: boolean
           example: false
@@ -2657,6 +2671,20 @@ components:
           items:
             type: string
           description: Independent inactivity or unknown-authority reasons.
+        missingLegalTexts:
+          type: array
+          items:
+            type: string
+            enum: [ PRIVACY, IMPRINT, CONSENT ]
+          description: >-
+            Texts the centre has not published itself for at least one of its topics. The
+            restriction legal_texts_missing is set while no topic has all three.
+        legallyBlockedTopicIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          description: Topics hidden from help-seekers because one of their legal texts is missing.
 
     AgencyAdminFullResponseDTO:
       type: object

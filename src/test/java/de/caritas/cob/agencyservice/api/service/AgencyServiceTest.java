@@ -56,6 +56,7 @@ import de.caritas.cob.agencyservice.api.repository.legaltext.LegalTextKind;
 import de.caritas.cob.agencyservice.api.service.matrix.AgencyMatrixPasswordCipher;
 import de.caritas.cob.agencyservice.api.service.matrix.MatrixProvisioningService;
 import de.caritas.cob.agencyservice.api.tenant.TenantContext;
+import de.caritas.cob.agencyservice.testHelper.LegallyReleasedAgency;
 import de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model.RegistrationDTO;
 import de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model.ExtendedConsultingTypeResponseDTO;
 import de.caritas.cob.agencyservice.consultingtypeservice.generated.web.model.RegistrationDTO;
@@ -65,6 +66,7 @@ import io.swagger.models.auth.In;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 import java.util.Optional;
 import javax.swing.text.html.Option;
 import org.hamcrest.collection.IsEmptyCollection;
@@ -86,7 +88,7 @@ public class AgencyServiceTest {
   @org.junit.Test
   public void contactDetailsRequireMatchingTenantAndActiveAgency() {
     Agency agency =
-        Agency.builder()
+        LegallyReleasedAgency.builder()
             .id(42L)
             .tenantId(7L)
             .name("Counselling Centre")
@@ -272,9 +274,9 @@ public class AgencyServiceTest {
   @Test
   public void getListOfAgencies_Should_serveTheEffectiveTeamFlag_When_theCentreChoseACaseSharingMode()
       throws MissingConsultingTypeException {
-    Agency formerTeamCentre = Agency.builder().id(101L).name("Team, now handover")
+    Agency formerTeamCentre = LegallyReleasedAgency.builder().id(101L).name("Team, now handover")
         .consultingTypeId(CONSULTING_TYPE_SUCHT).teamAgency(true).settings("handover").build();
-    Agency newTeamCentre = Agency.builder().id(102L).name("Now team")
+    Agency newTeamCentre = LegallyReleasedAgency.builder().id(102L).name("Now team")
         .consultingTypeId(CONSULTING_TYPE_SUCHT).teamAgency(false).settings("team").build();
     ensureAgencyTopics(formerTeamCentre);
     ensureAgencyTopics(newTeamCentre);
@@ -303,7 +305,7 @@ public class AgencyServiceTest {
   public void getListOfAgencies_Should_MapDepartmentsWithLegalPublicationFlags()
       throws MissingConsultingTypeException {
 
-    Agency agency = Agency.builder().id(100L).name("Zentrum").consultingTypeId(CONSULTING_TYPE_SUCHT)
+    Agency agency = LegallyReleasedAgency.builder().id(100L).name("Zentrum").consultingTypeId(CONSULTING_TYPE_SUCHT)
         .build();
     AgencyTopic withLegal = AgencyTopic.builder().agency(agency).topicId(1L).build();
     AgencyTopic withoutLegal = AgencyTopic.builder().agency(agency).topicId(2L).build();
@@ -340,7 +342,7 @@ public class AgencyServiceTest {
     // from the department level alone while DepartmentLegalService already fell back to the
     // agency-wide text, so a department reported false while /legal returned content and the
     // client hid a document that existed. Both now go through the same resolver.
-    Agency agency = Agency.builder().id(100L).name("Zentrum").consultingTypeId(CONSULTING_TYPE_SUCHT)
+    Agency agency = LegallyReleasedAgency.builder().id(100L).name("Zentrum").consultingTypeId(CONSULTING_TYPE_SUCHT)
         .contentDpp("{\"de\":\"<p>agenturweite DSE</p>\"}")
         .build();
     AgencyTopic departmentWithoutOwnText = AgencyTopic.builder().agency(agency).topicId(1L).build();
@@ -379,7 +381,7 @@ public class AgencyServiceTest {
   }
 
   private Agency whiteSpotAgencyWithTopic(long topicId) {
-    var agency = Agency.builder().id(AGENCY_ID).name("White spot").consultingTypeId(
+    var agency = LegallyReleasedAgency.builder().id(AGENCY_ID).name("White spot").consultingTypeId(
         CONSULTING_TYPE_SUCHT).offline(false).isExternal(false).build();
     agency.setAgencyTopics(new ArrayList<>(List.of(
         de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic.builder()
@@ -460,7 +462,7 @@ public class AgencyServiceTest {
 
     // convertToAgencyResponseDTO maps the new contact fields and department details separately
     // from convertToFullAgencyResponseDTO, so the ID-based path needs its own coverage.
-    Agency agency = Agency.builder().id(103L).name("Zentrum")
+    Agency agency = LegallyReleasedAgency.builder().id(103L).name("Zentrum")
         .consultingTypeId(CONSULTING_TYPE_SUCHT)
         .street("Musterstraße").houseNumber("12a").phone("+49301234567")
         .openingHours("Mo-Fr 9-17 Uhr").floorBuilding("Haus B")
@@ -493,9 +495,9 @@ public class AgencyServiceTest {
   @Test
   public void getAgencies_shouldOmitTenantlessLegacyRowsInMultiTenancy() {
     ReflectionTestUtils.setField(agencyService, "multitenancy", true);
-    var legacy = Agency.builder().id(91L).name("Legacy without tenant")
+    var legacy = LegallyReleasedAgency.builder().id(91L).name("Legacy without tenant")
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
-    var assigned = Agency.builder().id(92L).name("Assigned centre").tenantId(14L)
+    var assigned = LegallyReleasedAgency.builder().id(92L).name("Assigned centre").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ensureAgencyTopics(assigned);
     when(agencyRepository.findByIdIn(List.of(91L, 92L))).thenReturn(List.of(legacy, assigned));
@@ -509,9 +511,9 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgencies_shouldKeepHealthyCentresWhenOnePolicyReadFails() {
-    var unavailable = Agency.builder().id(91L).name("Unavailable policy").tenantId(13L)
+    var unavailable = LegallyReleasedAgency.builder().id(91L).name("Unavailable policy").tenantId(13L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
-    var available = Agency.builder().id(92L).name("Available policy").tenantId(14L)
+    var available = LegallyReleasedAgency.builder().id(92L).name("Available policy").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ensureAgencyTopics(available);
     when(agencyRepository.findByIdIn(List.of(91L, 92L))).thenReturn(List.of(unavailable, available));
@@ -529,9 +531,9 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgenciesByConsultingTypeReadsFreshBatchesAndKeepsSingleLookupFallback() {
-    var first = Agency.builder().id(91L).tenantId(13L).name("Synthetic first")
+    var first = LegallyReleasedAgency.builder().id(91L).tenantId(13L).name("Synthetic first")
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
-    var second = Agency.builder().id(92L).tenantId(14L).name("Synthetic second")
+    var second = LegallyReleasedAgency.builder().id(92L).tenantId(14L).name("Synthetic second")
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ensureAgencyTopics(first);
     ensureAgencyTopics(second);
@@ -556,9 +558,9 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgencies_Should_ReadEachTenantsPolicyOncePerRequestAndRefreshOnTheNextRequest() {
-    var first = Agency.builder().id(91L).name("Synthetic first").tenantId(14L)
+    var first = LegallyReleasedAgency.builder().id(91L).name("Synthetic first").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
-    var second = Agency.builder().id(92L).name("Synthetic second").tenantId(14L)
+    var second = LegallyReleasedAgency.builder().id(92L).name("Synthetic second").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ReflectionTestUtils.setField(first, "agencyTopics", List.of());
     ReflectionTestUtils.setField(second, "agencyTopics", List.of());
@@ -592,7 +594,7 @@ public class AgencyServiceTest {
   @Test
   public void getAgencies_With_Ids_Should_ServeGroupChatOff_When_TraegerIsOffAndAgencyIsOn() {
     // ORISO-AgencyService#293: a Beratungsstelle may only restrict what its Träger allows.
-    Agency agency = Agency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
+    Agency agency = LegallyReleasedAgency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of());
     when(agencyRepository.findByIdIn(List.of(9L))).thenReturn(List.of(agency));
@@ -640,7 +642,7 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgencies_With_Ids_Should_CascadeEveryCommonFlag_NotOnlyGroupChat() {
-    Agency agency = Agency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
+    Agency agency = LegallyReleasedAgency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of());
     when(agencyRepository.findByIdIn(List.of(9L))).thenReturn(List.of(agency));
@@ -664,7 +666,7 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgencies_With_Ids_Should_TreatGroupChatV2AsMasterOverBothFormats() {
-    Agency agency = Agency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
+    Agency agency = LegallyReleasedAgency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of());
     when(agencyRepository.findByIdIn(List.of(9L))).thenReturn(List.of(agency));
@@ -711,7 +713,7 @@ public class AgencyServiceTest {
 
   @Test
   public void getAgencies_With_Ids_Should_NotExposeUnverifiedPermissions_When_TenantLookupFails() {
-    Agency agency = Agency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
+    Agency agency = LegallyReleasedAgency.builder().id(9L).name("Flanders Beratung").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of());
     when(agencyRepository.findByIdIn(List.of(9L))).thenReturn(List.of(agency));
@@ -725,7 +727,7 @@ public class AgencyServiceTest {
 
   @Test
   public void policyLookupFailureShouldLogOnlySafeClassAndStatusThroughTheHttpHandler() {
-    var agency = Agency.builder().id(9L).name("Test agency").consultingTypeId(1).tenantId(14L).build();
+    var agency = LegallyReleasedAgency.builder().id(9L).name("Test agency").consultingTypeId(1).tenantId(14L).build();
     when(agencyRepository.findByIdIn(List.of(9L))).thenReturn(List.of(agency));
     when(tenantService.getRestrictedTenantDataByTenantId(14L)).thenThrow(
         org.springframework.web.client.HttpServerErrorException.create(
@@ -882,18 +884,102 @@ public class AgencyServiceTest {
     verifyNoInteractions(tenantService);
   }
 
-  private static AgencyRepository.AvailableTopic availableTopic(Long tenantId, long topicId) {
-    return new AgencyRepository.AvailableTopic() {
-      @Override
-      public Long getTenantId() {
-        return tenantId;
-      }
+  private static Agency centre(long id, Long tenantId, String consent, long... topicIds) {
+    var centre = LegallyReleasedAgency.builder().id(id).name("Centre " + id).consultingTypeId(1)
+        .tenantId(tenantId).consentText(consent).build();
+    ReflectionTestUtils.setField(centre, "agencyTopics", java.util.Arrays.stream(topicIds)
+        .mapToObj(topic -> AgencyTopic.builder().agency(centre).topicId(topic).build()).toList());
+    return centre;
+  }
 
-      @Override
-      public Long getTopicId() {
-        return topicId;
-      }
-    };
+  private static Agency centre(long id, Long tenantId, long... topicIds) {
+    return centre(id, tenantId, LegallyReleasedAgency.TEXT, topicIds);
+  }
+
+  /** The repository names these centres as candidates and hands them out by id. */
+  private static void candidates(AgencyRepository repository, Agency... centres) {
+    var projections = new org.springframework.data.projection.SpelAwareProxyProjectionFactory();
+    var rows = java.util.Arrays.stream(centres).flatMap(centre -> centre.getAgencyTopics().stream())
+        .map(topic -> {
+          var row = new java.util.HashMap<String, Object>();
+          row.put("tenantId", topic.getAgency().getTenantId());
+          row.put("agencyId", topic.getAgency().getId());
+          row.put("topicId", topic.getTopicId());
+          return projections.createProjection(AgencyRepository.AvailableTopic.class, row);
+        }).toList();
+    when(repository.findAvailableAgencyTopics()).thenReturn(rows);
+    Mockito.lenient().doAnswer(call -> {
+      java.util.Collection<Long> ids = call.getArgument(0);
+      return java.util.Arrays.stream(centres).filter(centre -> ids.contains(centre.getId()))
+          .toList();
+    }).when(repository).findForLegalCheck(any());
+  }
+
+  @Test
+  public void topicLists_Should_SkipATopicWhoseLongConsentHasNoWording() {
+    // ORISO-Frontend#3068: the search refuses such a centre, so its topic would be a dead end.
+    for (String filler : List.of("<p> </p>", "&nbsp;", "{{legal_links}} ")) {
+      var empty = "{\"de\":\"" + filler.repeat(400) + "\"}";
+      candidates(agencyRepository, centre(1, 1L, 2), centre(2, 1L, empty, 3));
+      when(tenantService.getRestrictedTenantDataByTenantIds(any()))
+          .thenReturn(List.of(new RestrictedTenantDTO().id(1L).active(true)));
+
+      assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(2);
+      assertThat(agencyService.getAgenciesTopics()).containsExactly(2);
+    }
+  }
+
+  @Test
+  public void topicLists_Should_FindTheOneReleasedCentreAmongManyBlockedOnes() {
+    var centres = new java.util.ArrayList<Agency>();
+    for (long id = 1; id <= 250; id++) {
+      centres.add(centre(id, null, "{\"de\":\"<p></p>\"}", 3, 4));
+    }
+    centres.add(centre(251, null, 3));
+    candidates(agencyRepository, centres.toArray(Agency[]::new));
+
+    assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(3);
+  }
+
+  @Test
+  public void topicLists_Should_LoadNoFurtherCentre_When_EveryTopicIsFound() {
+    candidates(agencyRepository, centre(1, null, 3), centre(2, null, 3), centre(3, null, 3));
+
+    assertThat(agencyService.getAvailableTopicIdsForRegistration()).containsExactly(3);
+    verify(agencyRepository, times(1)).findForLegalCheck(Set.of(1L));
+  }
+
+  @Test
+  public void getAgencies_Should_NotOfferACentreWithoutItsOwnLegalTexts()
+      throws MissingConsultingTypeException {
+    var blocked = LegallyReleasedAgency.builder().id(100L).name("Gesperrt")
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).consentText(null).build();
+    ReflectionTestUtils.setField(blocked, "agencyTopics",
+        List.of(AgencyTopic.builder().agency(blocked).topicId(1L).build()));
+    when(agencyRepository.searchWithoutTopic(VALID_POSTCODE, VALID_POSTCODE_LENGTH,
+        CONSULTING_TYPE_SUCHT, AGE, GENDER, COUNSELLING_RELATION, TENANT_ID))
+        .thenReturn(List.of(blocked));
+    when(consultingTypeManager.getConsultingTypeSettings(Mockito.anyInt()))
+        .thenReturn(CONSULTING_TYPE_SETTINGS_WITHOUT_WHITESPOT_AGENCY);
+
+    assertThat(agencyService.getAgencies(
+        Optional.of(VALID_POSTCODE), CONSULTING_TYPE_SUCHT, Optional.empty())).isEmpty();
+  }
+
+  @Test
+  public void getAgenciesByIds_Should_ReportTheBlock_And_KeepTheCentreOnline() {
+    // Direct links and counsellors read a centre by its id: they must learn why it is closed.
+    var blocked = LegallyReleasedAgency.builder().id(100L).name("Gesperrt")
+        .consultingTypeId(CONSULTING_TYPE_SUCHT).contentImprint(null).build();
+    ReflectionTestUtils.setField(blocked, "agencyTopics",
+        List.of(AgencyTopic.builder().agency(blocked).topicId(1L).build()));
+    when(agencyRepository.findByIdIn(List.of(100L))).thenReturn(List.of(blocked));
+
+    var answer = agencyService.getAgencies(List.of(100L)).get(0);
+
+    assertThat(answer.getLegalTextsMissing()).isTrue();
+    assertThat(answer.getLegallyBlockedTopicIds()).containsExactly(1L);
+    assertThat(answer.getOffline()).isFalse();
   }
 
   @Test
@@ -902,8 +988,7 @@ public class AgencyServiceTest {
     ReflectionTestUtils.setField(agencyService, "agencyTenantUnawareRepository", tenantUnaware);
     ReflectionTestUtils.setField(agencyService, "multitenancyWithSingleDomain", true);
     try {
-      when(tenantUnaware.findAvailableAgencyTopics()).thenReturn(
-          List.of(availableTopic(1L, 7), availableTopic(2L, 3), availableTopic(2L, 7)));
+      candidates(tenantUnaware, centre(1, 1L, 7), centre(2, 2L, 3, 7));
       when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(
           new RestrictedTenantDTO().id(1L).active(true), new RestrictedTenantDTO().id(2L)));
 
@@ -916,9 +1001,8 @@ public class AgencyServiceTest {
 
   @Test
   public void getAvailableTopicIdsForRegistration_Should_SkipInactiveAndUnresolvableTenants() {
-    when(agencyRepository.findAvailableAgencyTopics()).thenReturn(List.of(
-        availableTopic(null, 1), availableTopic(1L, 2), availableTopic(2L, 3),
-        availableTopic(3L, 4)));
+    candidates(agencyRepository, centre(1, null, 1), centre(2, 1L, 2), centre(3, 2L, 3),
+        centre(4, 3L, 4));
     // one batch call; tenant 3 is missing from it and its own lookup fails (deleted Träger)
     when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(
         new RestrictedTenantDTO().id(1L).active(true),
@@ -933,8 +1017,7 @@ public class AgencyServiceTest {
 
   @Test
   public void getAvailableTopicIdsForRegistration_Should_FallBackToSingleLookups_When_TheBatchFails() {
-    when(agencyRepository.findAvailableAgencyTopics()).thenReturn(List.of(
-        availableTopic(1L, 2), availableTopic(2L, 3)));
+    candidates(agencyRepository, centre(1, 1L, 2), centre(2, 2L, 3));
     when(tenantService.getRestrictedTenantDataByTenantIds(any()))
         .thenThrow(new org.springframework.web.client.RestClientException("batch down"));
     when(tenantService.getRestrictedTenantDataByTenantId(1L))
@@ -964,7 +1047,7 @@ public class AgencyServiceTest {
   }
 
   private void servePermissionAgency(de.caritas.cob.agencyservice.api.model.Settings own, RestrictedTenantDTO parent) {
-    var agency = Agency.builder().id(9L).name("Synthetic permission centre").tenantId(14L)
+    var agency = LegallyReleasedAgency.builder().id(9L).name("Synthetic permission centre").tenantId(14L)
         .consultingTypeId(CONSULTING_TYPE_SUCHT).build();
     ReflectionTestUtils.setField(agency, "agencyTopics", List.of());
     when(agencyRepository.findByIdIn(AGENCY_IDS_LIST)).thenReturn(List.of(agency));

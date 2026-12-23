@@ -24,6 +24,14 @@ public record ResolvedLegalText(
     return new ResolvedLegalText(null, null, LegalTextSourceLevel.NONE, null);
   }
 
+  /**
+   * The platform operator's text never stands in for a centre's missing one (ORISO-Frontend#3068):
+   * it belongs in the platform footer only.
+   */
+  public ResolvedLegalText withoutPlatformText() {
+    return sourceLevel == LegalTextSourceLevel.PLATFORM ? none() : this;
+  }
+
   public boolean isPresent() {
     return content != null && !content.isBlank();
   }

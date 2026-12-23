@@ -2,6 +2,7 @@ package de.caritas.cob.agencyservice.api.repository.agency;
 
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.EntityGraph;
@@ -101,15 +102,33 @@ public interface AgencyRepository extends JpaRepository<Agency, Long> {
       nativeQuery = true)
   List<Integer> findAllAgenciesTopics(Long tenantId);
 
+  /** A topic of a centre that may be on offer; its legal texts are still to be checked. */
   interface AvailableTopic {
     Long getTenantId();
+
+    Long getAgencyId();
 
     Long getTopicId();
   }
 
-  @Query("select distinct a.tenantId as tenantId, t.topicId as topicId from Agency a "
-      + "join a.agencyTopics t where a.offline = false and a.deleteDate is null")
+  /**
+   * Topics of the online, non-deleted agencies the current tenant may see. Leaves out centres where
+   * one of the three legal texts is stored nowhere (ORISO-Frontend#3068). A stored text can still be
+   * a draft or have no wording, so {@code AgencyLegalPublicationGate} must decide on the rest.
+   */
+  @Query("select a.tenantId as tenantId, a.id as agencyId, t.topicId as topicId "
+      + "from Agency a join a.agencyTopics t left join t.dpp d left join t.imprint i "
+      + "where a.offline = false and a.deleteDate is null "
+      + "and (a.contentDpp is not null or t.contentDpp is not null or d.content is not null) "
+      + "and (a.consentText is not null or t.consentText is not null or d.consentText is not null) "
+      + "and (a.contentImprint is not null or t.contentImprint is not null or i.content is not null) "
+      + "order by a.id, t.topicId")
   List<AvailableTopic> findAvailableAgencyTopics();
+
+  /** The centres behind {@link #findAvailableAgencyTopics()}, with their full legal texts. */
+  @Query("select distinct a from Agency a left join fetch a.agencyTopics t "
+      + "left join fetch t.dpp left join fetch t.imprint where a.id in :agencyIds")
+  List<Agency> findForLegalCheck(@Param("agencyIds") Collection<Long> agencyIds);
 
   Optional<Agency> findByIdAndDeleteDateNull(Long agencyId);
 

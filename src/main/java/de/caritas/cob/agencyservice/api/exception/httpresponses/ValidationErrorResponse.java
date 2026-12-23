@@ -1,5 +1,8 @@
 package de.caritas.cob.agencyservice.api.exception.httpresponses;
 
+import java.util.Locale;
+import org.springframework.context.i18n.LocaleContextHolder;
+
 /** Stable field-level validation contract for Admin clients. */
 public record ValidationErrorResponse(
     String field, HttpStatusExceptionReason reason, String message) {
@@ -27,7 +30,8 @@ public record ValidationErrorResponse(
       case INVALID_OFFLINE_STATUS,
           AGENCY_CONTAINS_CONSULTANTS,
           AGENCY_CONTAINS_NO_CONSULTANTS,
-          AGENCY_CONTAINS_NO_TOPICS -> "offline";
+          AGENCY_CONTAINS_NO_TOPICS,
+          AGENCY_LEGAL_TEXTS_MISSING -> "offline";
       case DATA_PROTECTION_OFFICER_IS_EMPTY,
           DATA_PROTECTION_RESPONSIBLE_IS_EMPTY,
           DATA_PROTECTION_ALTERNATIVE_RESPONSIBLE_IS_EMPTY,
@@ -36,6 +40,10 @@ public record ValidationErrorResponse(
       case ONE_TOPIC_PER_AGENCY -> "topicIds";
       default -> "agency";
     };
+  }
+
+  private static boolean isGerman() {
+    return Locale.GERMAN.getLanguage().equals(LocaleContextHolder.getLocale().getLanguage());
   }
 
   private static String messageFor(HttpStatusExceptionReason reason) {
@@ -58,6 +66,13 @@ public record ValidationErrorResponse(
       case AGENCY_CONTAINS_CONSULTANTS -> "The agency still contains consultants.";
       case AGENCY_CONTAINS_NO_CONSULTANTS -> "The agency contains no consultants.";
       case AGENCY_CONTAINS_NO_TOPICS -> "An active counselling centre needs at least one topic.";
+      case AGENCY_LEGAL_TEXTS_MISSING -> isGerman()
+          ? "Diese Beratungsstelle ist wegen einer rechtlichen Umstellung beim Datenschutz gesperrt."
+              + " Sie kann erst online gehen, wenn sie ihre eigene Datenschutzerklärung, ihr"
+              + " Impressum und ihren Einwilligungstext veröffentlicht hat."
+          : "This counselling centre is blocked because of a legal and data protection reset. It can"
+              + " only go online once it has published its own privacy policy, imprint and consent"
+              + " text.";
       case AGENCY_IS_ALREADY_TEAM_AGENCY -> "The agency is already a team agency.";
       case AGENCY_IS_ALREADY_DEFAULT_AGENCY -> "The agency is already a default agency.";
       case AGENCY_ACCESS_DENIED -> "Access to the agency is denied.";
