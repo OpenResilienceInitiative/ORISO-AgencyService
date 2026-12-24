@@ -16,6 +16,8 @@ import de.caritas.cob.agencyservice.tenantservice.generated.web.model.Permission
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /** ORISO-TenantService#374: one case sharing mode per counselling centre. */
 class AgencyCaseSharingResolverTest {
@@ -75,6 +77,44 @@ class AgencyCaseSharingResolverTest {
             null);
 
     assertThat(resolve(null, tenant).getValue()).isEqualTo(NONE);
+  }
+
+  /** Product decision of 2026-12-24: the Traeger always wins, even when its choice is no requirement. */
+  @ParameterizedTest
+  @EnumSource(AgencyCaseSharingMode.class)
+  void centreWithAnOwnChoice_hasNoCaseSharing_whenItsTraegerHasNone(AgencyCaseSharingMode ownMode) {
+    var tenant = tenant(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED);
+
+    var resolved = resolve(own(ownMode), tenant);
+
+    assertThat(resolved.getValue()).isEqualTo(NONE);
+    // served as a requirement from above, so the Admin locks the centre's choice
+    assertThat(resolved.getMode()).isEqualTo(AgencyCaseSharingPolicy.ModeEnum.ENFORCED);
+    assertThat(resolved.getInherited()).isTrue();
+  }
+
+  @Test
+  void centreWithAnOwnChoice_hasNoCaseSharing_withAnOlderTenantServiceToo() {
+    var tenant =
+        new RestrictedTenantDTO(
+            Map.of(
+                "caseHandoverEnabled",
+                new BooleanPermissionPolicy().value(false).mode(PermissionPolicyMode.SUGGESTED)),
+            null,
+            null);
+
+    assertThat(resolve(own(TEAM_COUNSELLING), tenant).getValue()).isEqualTo(NONE);
+  }
+
+  @Test
+  void conflictingRequirement_forEveryChoiceUnderATraegerWithoutCaseSharing() {
+    var none = tenant(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED);
+
+    assertThat(AgencyCaseSharingResolver.conflictingRequirement(none, TEAM_COUNSELLING))
+        .isEqualTo(NONE);
+    assertThat(AgencyCaseSharingResolver.conflictingRequirement(none, CASE_HANDOVER))
+        .isEqualTo(NONE);
+    assertThat(AgencyCaseSharingResolver.conflictingRequirement(none, NONE)).isNull();
   }
 
   @Test

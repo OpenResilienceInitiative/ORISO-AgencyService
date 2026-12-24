@@ -14,13 +14,16 @@ import de.caritas.cob.agencyservice.tenantservice.generated.web.model.Restricted
  *
  * <ol>
  *   <li>A requirement (ENFORCED) of the Traeger or platform always wins.
+ *   <li>A Traeger without case sharing (case handover off) always wins too, whether or not it made
+ *       that a requirement. It is served as a requirement, so no centre can choose otherwise.
  *   <li>Otherwise the centre's own {@code caseSharingMode}.
  *   <li>Otherwise the Traeger's or platform's choice.
  * </ol>
  *
  * <p>The old {@code teamAgency} flag is no choice. Under a Traeger with case handover such a centre
  * has case handover (product decision, 2026-11-24), under one without it has no case sharing: only
- * one counsellor sees the case (product decision, 2026-12-24). Team counselling has to be chosen.
+ * one counsellor sees the case (product decision, 2026-12-24). Team counselling has to be chosen,
+ * and a centre can only choose it while its Traeger shares cases at all.
  */
 public final class AgencyCaseSharingResolver {
 
@@ -61,15 +64,21 @@ public final class AgencyCaseSharingResolver {
     return parent.enforced() && parent.mode() != requested ? parent.mode() : null;
   }
 
-  private record Parent(AgencyCaseSharingMode mode, boolean enforced) {}
+  /** The level above the centre; {@code enforced} when the centre has no choice of its own. */
+  private record Parent(AgencyCaseSharingMode mode, boolean enforced) {
+
+    static Parent of(AgencyCaseSharingMode mode, PermissionPolicyMode policyMode) {
+      return new Parent(
+          mode, policyMode == PermissionPolicyMode.ENFORCED || mode == AgencyCaseSharingMode.NONE);
+    }
+  }
 
   private static Parent parentOf(RestrictedTenantDTO tenant) {
     CaseSharingModePermissionPolicy typed =
         tenant == null || tenant.getCaseSharing() == null ? null : tenant.getCaseSharing().getMode();
     if (typed != null && typed.getValue() != null && typed.getMode() != null) {
-      return new Parent(
-          AgencyCaseSharingMode.fromValue(typed.getValue().getValue()),
-          typed.getMode() == PermissionPolicyMode.ENFORCED);
+      return Parent.of(
+          AgencyCaseSharingMode.fromValue(typed.getValue().getValue()), typed.getMode());
     }
     // A TenantService before #374 serves only caseHandoverEnabled.
     BooleanPermissionPolicy legacy =
@@ -77,11 +86,11 @@ public final class AgencyCaseSharingResolver {
             ? null
             : tenant.getPermissionPolicies().get(CASE_HANDOVER_KEY);
     if (legacy != null && legacy.getValue() != null && legacy.getMode() != null) {
-      return new Parent(
+      return Parent.of(
           Boolean.TRUE.equals(legacy.getValue())
               ? AgencyCaseSharingMode.CASE_HANDOVER
               : AgencyCaseSharingMode.NONE,
-          legacy.getMode() == PermissionPolicyMode.ENFORCED);
+          legacy.getMode());
     }
     return new Parent(AgencyCaseSharingMode.CASE_HANDOVER, false);
   }
