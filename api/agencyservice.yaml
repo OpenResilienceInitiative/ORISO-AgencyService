@@ -106,8 +106,8 @@ paths:
     get:
       tags:
         - agency-controller
-      summary: 'Returns a list of agencies from a specific tenant (retrieved from the security context).
-       The security context is retrieved from the bearer token, so it is not passed as a request parameter.
+      summary: 'Returns the agencies an advice seeker can send a further request to: those of every tenant on a
+       single-domain platform, otherwise those of the tenant from the security context. The security context is retrieved from the bearer token, so it is not passed as a request parameter.
        If no agency is found No Content is being returned. [Authorization: none]'
       operationId: getTenantAgencies
       parameters:
