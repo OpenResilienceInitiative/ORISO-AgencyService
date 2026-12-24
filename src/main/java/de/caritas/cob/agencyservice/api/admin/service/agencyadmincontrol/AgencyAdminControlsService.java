@@ -59,12 +59,6 @@ public class AgencyAdminControlsService {
   }
 
   public Settings enrichSettingsWithAgencyAdminControls(Settings settings, Long tenantId) {
-    return enrichSettingsWithAgencyAdminControls(settings, tenantId, false);
-  }
-
-  /** As above, plus the centre's effective case sharing mode (#374), read from {@code teamAgency}. */
-  public Settings enrichSettingsWithAgencyAdminControls(
-      Settings settings, Long tenantId, boolean teamAgency) {
     Settings enrichedSettings = settings != null ? settings : new Settings();
     var tenant = tenantService.getRestrictedTenantDataForPermissionPolicies(requireTenantId(tenantId));
     if (tenant == null || tenant.getPermissionPolicies() == null) {
@@ -73,7 +67,7 @@ public class AgencyAdminControlsService {
     var policies = tenant.getPermissionPolicies();
     enrichedSettings.setAgencyAdminControls(policyMapper.toLegacyControls(policies));
     enrichedSettings.setPermissionPolicies(EffectiveAgencySettingsResolver.resolvePolicies(enrichedSettings, tenant.getSettings(), policies));
-    AgencyCaseSharingResolver.applyTo(enrichedSettings, teamAgency, tenant);
+    AgencyCaseSharingResolver.applyTo(enrichedSettings, tenant);
     return enrichedSettings;
   }
 
