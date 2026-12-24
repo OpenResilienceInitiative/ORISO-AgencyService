@@ -8,6 +8,7 @@ import de.caritas.cob.agencyservice.api.repository.agencyidreservation.AgencyIdR
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.api.tenant.TenantAspect;
 import de.caritas.cob.agencyservice.api.tenant.TenantContext;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,7 +43,8 @@ import org.springframework.transaction.annotation.Transactional;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
 @ExtendWith(SpringExtension.class)
 @DataJpaTest
-@Import({AgencyIdAllocationService.class, TenantAspect.class})
+@Import({AgencyIdAllocationService.class, AgencyIdAllocationMetrics.class,
+    SimpleMeterRegistry.class, TenantAspect.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AgencyIdAllocationServiceTenantScopeIT {
 

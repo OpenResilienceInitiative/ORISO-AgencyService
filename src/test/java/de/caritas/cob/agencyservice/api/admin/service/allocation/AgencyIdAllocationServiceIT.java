@@ -12,6 +12,8 @@ import de.caritas.cob.agencyservice.api.exception.httpresponses.NotFoundExceptio
 import de.caritas.cob.agencyservice.api.repository.agencyidreservation.AgencyIdReservationRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -52,7 +54,8 @@ import org.springframework.web.client.RestClientException;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.ANY)
 @ExtendWith(SpringExtension.class)
 @DataJpaTest
-@Import(AgencyIdAllocationService.class)
+@Import({AgencyIdAllocationService.class, AgencyIdAllocationMetrics.class,
+    SimpleMeterRegistry.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class AgencyIdAllocationServiceIT {
 
@@ -66,6 +69,8 @@ class AgencyIdAllocationServiceIT {
   @Autowired private JdbcTemplate jdbcTemplate;
 
   @Autowired private PlatformTransactionManager transactionManager;
+
+  @Autowired private MeterRegistry meterRegistry;
 
   @MockitoBean private TenantService tenantService;
 
@@ -272,6 +277,37 @@ class AgencyIdAllocationServiceIT {
   }
 
   /* --- creation-vs-reservation bridge (guardAssignmentAgainstOpenReservations) --- */
+
+  @Test
+  void metrics_Should_countAutoAllocationCollisionAndCommittedRelease() {
+    // the registry lives as long as the shared test context
+    meterRegistry.clear();
+    var metrics = new AgencyIdAllocationMetrics(meterRegistry);
+    var allocationService = new AgencyIdAllocationService(reservationRepository, tenantService,
+        jdbcTemplate, transactionManager, metrics);
+    var transaction = new TransactionTemplate(transactionManager);
+
+    var agencyId = allocationService.reserve(null, null);
+    assertThatThrownBy(() -> allocationService.reserve(agencyId, null))
+        .isInstanceOf(ConflictException.class);
+    transaction.executeWithoutResult(status -> {
+      allocationService.release(agencyId);
+      status.setRollbackOnly();
+    });
+    assertThat(events("released")).isZero();
+    transaction.executeWithoutResult(status -> allocationService.release(agencyId));
+
+    assertThat(events("auto_allocated")).isEqualTo(1);
+    assertThat(events("collision")).isEqualTo(1);
+    assertThat(events("released")).isEqualTo(1);
+    assertThat(events("exhausted")).isZero();
+  }
+
+  private double events(String event) {
+    return meterRegistry.get("oriso.id.allocation.events")
+        .tags("resource", "agency", "event", event)
+        .counter().count();
+  }
 
   @Test
   void guardAssignment_Should_throwConflictAndKeepReservation_When_idIsReservedByOpenInvite() {
