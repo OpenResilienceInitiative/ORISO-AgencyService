@@ -192,9 +192,14 @@ public class AgencyService {
     return mutableResponseDTO;
   }
 
+  /**
+   * Centres an advice seeker can send a further request to. In single-domain mode that is every
+   * Träger, exactly like the registration search (ORISO-Frontend#3066); otherwise only the Träger
+   * of the request.
+   */
   public List<FullAgencyResponseDTO> getAgencies(String postCode, Integer topicId) {
 
-    var agencies = findAgenciesForCurrentTenant(postCode, topicId);
+    var agencies = findAgenciesForFurtherRequest(postCode, topicId);
     var ownTenant = requestTenantLookup();
     var mainTenant = requestMainTenantLookup();
     return convertToFullAgencyResponses(
@@ -447,13 +452,13 @@ public class AgencyService {
     return searchWithoutTopic(getAgencyRepositoryForSearch(), agencySearch);
   }
 
-  private List<Agency> findAgenciesForCurrentTenant(String postCode, Integer topicId) {
+  private List<Agency> findAgenciesForFurtherRequest(String postCode, Integer topicId) {
 
     AgencySearch agencySearch = buildAgencySearch(Optional.of(postCode),
         Optional.empty(), Optional.of(topicId), Optional.empty(),
         Optional.empty(), Optional.empty());
 
-    return findAgenciesWithTopicForCurrentTenant(agencySearch);
+    return findAgenciesWithTopic(agencySearch);
   }
 
   private static AgencySearch buildAgencySearch(Optional<String> postCode,
@@ -491,10 +496,6 @@ public class AgencyService {
 
   private List<Agency> findAgenciesWithTopic(AgencySearch agencySearch) {
     return searchWithTopic(getAgencyRepositoryForSearch(), agencySearch);
-  }
-
-  private List<Agency> findAgenciesWithTopicForCurrentTenant(AgencySearch agencySearch) {
-    return searchWithTopic(agencyRepository, agencySearch);
   }
 
   private List<Agency> searchWithoutTopic(AgencyRepository repository, AgencySearch agencySearch) {
