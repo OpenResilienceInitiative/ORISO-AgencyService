@@ -24,7 +24,7 @@ class AgencyCaseSharingResolverTest {
   void requirementOfTheTraeger_winsOverTheCentresOwnChoice() {
     var tenant = tenant(CaseSharingMode.NONE, PermissionPolicyMode.ENFORCED);
 
-    var resolved = resolve(own(TEAM_COUNSELLING), true, tenant);
+    var resolved = resolve(own(TEAM_COUNSELLING), tenant);
 
     assertThat(resolved.getValue()).isEqualTo(NONE);
     assertThat(resolved.getMode()).isEqualTo(AgencyCaseSharingPolicy.ModeEnum.ENFORCED);
@@ -35,7 +35,7 @@ class AgencyCaseSharingResolverTest {
   void ownChoice_appliesWhileTheTraegerOnlySuggests() {
     var tenant = tenant(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.SUGGESTED);
 
-    var resolved = resolve(own(TEAM_COUNSELLING), false, tenant);
+    var resolved = resolve(own(TEAM_COUNSELLING), tenant);
 
     assertThat(resolved.getValue()).isEqualTo(TEAM_COUNSELLING);
     assertThat(resolved.getInherited()).isFalse();
@@ -43,21 +43,45 @@ class AgencyCaseSharingResolverTest {
   }
 
   @Test
-  void teamCentreUnderCaseHandover_migratesToCaseHandover() {
+  void centreWithoutOwnChoiceUnderCaseHandover_hasCaseHandover() {
     var tenant = tenant(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.SUGGESTED);
 
-    var resolved = resolve(new Settings(), true, tenant);
+    var resolved = resolve(new Settings(), tenant);
 
     assertThat(resolved.getValue()).isEqualTo(CASE_HANDOVER);
     assertThat(AgencyCaseSharingResolver.isTeamCounselling(resolved)).isFalse();
   }
 
+  /** Product decision of 2026-12-24. */
   @Test
-  void teamCentreWithoutCaseHandover_staysTeamCounselling() {
+  void centreWithoutOwnChoiceWithoutCaseHandover_hasNoCaseSharing() {
     var tenant = tenant(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED);
 
-    assertThat(resolve(null, true, tenant).getValue()).isEqualTo(TEAM_COUNSELLING);
-    assertThat(resolve(null, false, tenant).getValue()).isEqualTo(NONE);
+    var resolved = resolve(new Settings(), tenant);
+
+    assertThat(resolved.getValue()).isEqualTo(NONE);
+    assertThat(resolved.getInherited()).isTrue();
+    assertThat(AgencyCaseSharingResolver.isTeamCounselling(resolved)).isFalse();
+  }
+
+  @Test
+  void centreWithoutOwnChoiceWithoutCaseHandover_hasNoCaseSharing_withAnOlderTenantServiceToo() {
+    var tenant =
+        new RestrictedTenantDTO(
+            Map.of(
+                "caseHandoverEnabled",
+                new BooleanPermissionPolicy().value(false).mode(PermissionPolicyMode.SUGGESTED)),
+            null,
+            null);
+
+    assertThat(resolve(null, tenant).getValue()).isEqualTo(NONE);
+  }
+
+  @Test
+  void centreFollowsATraegerThatSuggestsTeamCounselling() {
+    var tenant = tenant(CaseSharingMode.TEAM_COUNSELLING, PermissionPolicyMode.SUGGESTED);
+
+    assertThat(resolve(null, tenant).getValue()).isEqualTo(TEAM_COUNSELLING);
   }
 
   @Test
@@ -70,7 +94,7 @@ class AgencyCaseSharingResolverTest {
             null,
             null);
 
-    var resolved = resolve(own(CASE_HANDOVER), false, tenant);
+    var resolved = resolve(own(CASE_HANDOVER), tenant);
 
     assertThat(resolved.getValue()).isEqualTo(NONE);
     assertThat(resolved.getMode()).isEqualTo(AgencyCaseSharingPolicy.ModeEnum.ENFORCED);
@@ -78,7 +102,7 @@ class AgencyCaseSharingResolverTest {
 
   @Test
   void noTenantData_suggestsCaseHandover() {
-    assertThat(resolve(null, false, null).getValue()).isEqualTo(CASE_HANDOVER);
+    assertThat(resolve(null, null).getValue()).isEqualTo(CASE_HANDOVER);
   }
 
   @Test
@@ -93,9 +117,8 @@ class AgencyCaseSharingResolverTest {
     assertThat(AgencyCaseSharingResolver.conflictingRequirement(suggested, NONE)).isNull();
   }
 
-  private static AgencyCaseSharingPolicy resolve(
-      Settings own, boolean teamAgency, RestrictedTenantDTO tenant) {
-    return AgencyCaseSharingResolver.resolve(own, teamAgency, tenant);
+  private static AgencyCaseSharingPolicy resolve(Settings own, RestrictedTenantDTO tenant) {
+    return AgencyCaseSharingResolver.resolve(own, tenant);
   }
 
   private static Settings own(AgencyCaseSharingMode mode) {

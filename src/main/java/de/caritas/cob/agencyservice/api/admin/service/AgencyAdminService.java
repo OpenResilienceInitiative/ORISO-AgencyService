@@ -147,7 +147,7 @@ public class AgencyAdminService {
       var settings = agencySettingsService.toSettings(agency.getSettings());
       response.getEmbedded().setSettings(
           agencyAdminControlsService.enrichSettingsWithAgencyAdminControls(
-              settings, agency.getTenantId(), agency.isTeamAgency()));
+              settings, agency.getTenantId()));
     }
   }
 
@@ -254,7 +254,7 @@ public class AgencyAdminService {
   private void recordCaseSharingAtCreation(Agency savedAgency) {
     caseSharingChangeRecorder.recordCreation(
         savedAgency.getId(), savedAgency.getTenantId(),
-        ownCaseSharingMode(savedAgency.getSettings()), savedAgency.isTeamAgency());
+        ownCaseSharingMode(savedAgency.getSettings()));
   }
 
   private void setTenantIdOnCreate(AgencyDTO agencyDTO, Agency agency) {
@@ -388,7 +388,6 @@ public class AgencyAdminService {
     final var storedImprint = agency.getContentImprint();
     // ORISO-Frontend#2494: the own case sharing mode before the merge overwrites the stored settings.
     final var storedCaseSharingMode = ownCaseSharingMode(agency.getSettings());
-    final var storedTeamAgency = agency.isTeamAgency();
     final var wasOffline = agency.isOffline();
     var updatedAgency = agencyRepository.save(mergeAgencies(agency, updateAgencyDTO));
     // Judged on the merged state, so the request may bring the missing texts itself; the exception
@@ -405,8 +404,7 @@ public class AgencyAdminService {
     recordAgencyLegalTextVersions(updatedAgency, storedDpp, storedConsent, storedImprint);
     caseSharingChangeRecorder.recordIfEffectiveModelChanged(
         updatedAgency.getId(), updatedAgency.getTenantId(),
-        storedCaseSharingMode, storedTeamAgency,
-        ownCaseSharingMode(updatedAgency.getSettings()), updatedAgency.isTeamAgency(),
+        storedCaseSharingMode, ownCaseSharingMode(updatedAgency.getSettings()),
         AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
     return buildAgencyAdminFullResponse(updatedAgency);
   }
@@ -664,13 +662,8 @@ public class AgencyAdminService {
     }
     this.userAdminService
         .adaptRelatedConsultantsForChange(agencyId, agencyTypeDTO.getAgencyType().getValue());
-    boolean storedTeamAgency = agency.isTeamAgency();
     agency.setTeamAgency(isTeamAgency);
     this.agencyRepository.save(agency);
-    var ownMode = ownCaseSharingMode(agency.getSettings());
-    caseSharingChangeRecorder.recordIfEffectiveModelChanged(
-        agency.getId(), agency.getTenantId(), ownMode, storedTeamAgency, ownMode, isTeamAgency,
-        AgencyCaseSharingChangeSource.AGENCY_TYPE);
   }
 
   /**

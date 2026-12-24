@@ -15,11 +15,12 @@ import de.caritas.cob.agencyservice.tenantservice.generated.web.model.Restricted
  * <ol>
  *   <li>A requirement (ENFORCED) of the Traeger or platform always wins.
  *   <li>Otherwise the centre's own {@code caseSharingMode}.
- *   <li>Otherwise today's data: under a Traeger with case handover the centre has case handover,
- *       even with {@code teamAgency} (Frank, 2026-11-24: one counsellor keeps the case, team
- *       counselling has to be chosen again); otherwise {@code teamAgency} reads as team
- *       counselling; otherwise the Traeger's choice.
+ *   <li>Otherwise the Traeger's or platform's choice.
  * </ol>
+ *
+ * <p>The old {@code teamAgency} flag is no choice. Under a Traeger with case handover such a centre
+ * has case handover (product decision, 2026-11-24), under one without it has no case sharing: only
+ * one counsellor sees the case (product decision, 2026-12-24). Team counselling has to be chosen.
  */
 public final class AgencyCaseSharingResolver {
 
@@ -27,8 +28,7 @@ public final class AgencyCaseSharingResolver {
 
   private AgencyCaseSharingResolver() {}
 
-  public static AgencyCaseSharingPolicy resolve(
-      Settings own, boolean teamAgency, RestrictedTenantDTO tenant) {
+  public static AgencyCaseSharingPolicy resolve(Settings own, RestrictedTenantDTO tenant) {
     Parent parent = parentOf(tenant);
     if (parent.enforced()) {
       return policy(parent.mode(), true, true);
@@ -37,16 +37,12 @@ public final class AgencyCaseSharingResolver {
     if (ownMode != null) {
       return policy(ownMode, false, false);
     }
-    if (parent.mode() != AgencyCaseSharingMode.CASE_HANDOVER && teamAgency) {
-      return policy(AgencyCaseSharingMode.TEAM_COUNSELLING, false, false);
-    }
     return policy(parent.mode(), false, true);
   }
 
   /** Writes the effective mode into {@code settings} and returns it. */
-  public static AgencyCaseSharingPolicy applyTo(
-      Settings settings, boolean teamAgency, RestrictedTenantDTO tenant) {
-    var resolved = resolve(settings, teamAgency, tenant);
+  public static AgencyCaseSharingPolicy applyTo(Settings settings, RestrictedTenantDTO tenant) {
+    var resolved = resolve(settings, tenant);
     if (settings != null) {
       settings.setCaseSharing(resolved);
     }
