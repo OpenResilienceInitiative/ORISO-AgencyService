@@ -245,12 +245,13 @@ paths:
       tags:
         - agency-controller
       summary: >-
-        Returns the legal texts in force for a department (Fachbereich = agency x topic), resolved
-        server-side across all four ADR-021 levels (Fachbereich -> Beratungsstelle -> Träger ->
-        platform operator) and with the server-owned placeholders already substituted.
+        Returns the legal texts the centre published for a department (Fachbereich = agency x
+        topic): the Fachbereich's own, otherwise the Beratungsstelle's, with the server-owned
+        placeholders already substituted. A text of the Träger or the platform operator is never
+        served as the centre's (ORISO-Frontend#3068); the answer is then empty.
 
-        Drafts are never exposed: a Fachbereich still drafting falls through to the level above
-        rather than blanking out a legally required document.
+        Drafts are never exposed: a Fachbereich still drafting falls through to the
+        Beratungsstelle's text.
 
         `{{Beratungsstelle}}` and `{{Thema}}` are substituted here; `{{legal_links}}` is left
         standing on purpose, because the link targets come from the frontend deployment
@@ -506,22 +507,22 @@ components:
         hasPublishedDpp:
           type: boolean
           description: >-
-            true if a data privacy policy is in force for this department at ALL, resolved across
-            the ADR-021 levels (Fachbereich -> Beratungsstelle -> Träger; the platform operator's
-            text never counts, ORISO-Frontend#3068) - i.e. exactly when
-            `GET /agencies/{agencyId}/topics/{topicId}/legal` returns dpp content.
+            true if the centre published a data privacy policy that applies to this department, at
+            the Fachbereich or the Beratungsstelle level - i.e. exactly when
+            `GET /agencies/{agencyId}/topics/{topicId}/legal` returns dpp content. A text of the
+            Träger or the platform operator never counts (ORISO-Frontend#3068).
 
             This deliberately differs from the same-named field on the admin
             `AgencyAdminDepartmentDTO`, which answers "does this department carry a policy of its
-            OWN" for the Fachbereich switcher. Reporting "of its own" here was a defect: a
-            department returned false while /legal served an inherited document, so clients hid a
+            OWN" for the Fachbereich switcher. Here the agency-wide policy counts too: a department
+            that returned false while /legal served the agency-wide document made clients hide a
             text that existed.
           example: true
         hasPublishedImprint:
           type: boolean
           description: >-
-            true if an imprint is in force for this department at ALL, resolved across the
-            same levels. Same "in force" vs. "of its own" distinction as hasPublishedDpp.
+            true if the centre published an imprint that applies to this department, at the same
+            two levels. Same distinction from the admin field as hasPublishedDpp.
           example: false
         legalTextsMissing:
           type: boolean
@@ -568,8 +569,8 @@ components:
           nullable: true
           description: >-
             The wording in force as a JSON language->HTML map string, with the server-owned
-            placeholders already substituted. Null when neither the centre nor its Träger authored
-            one; the platform operator's text is never served here (ORISO-Frontend#3068). Drafts
+            placeholders already substituted. Null when the centre published none; a text of the
+            Träger or the platform operator is never served here (ORISO-Frontend#3068). Drafts
             are never exposed.
         consentText:
           type: string
@@ -578,8 +579,8 @@ components:
             The consent sentence stored with the data privacy policy (ADR-021 decision 4), as a
             JSON language->text map string with `{{Beratungsstelle}}` / `{{Thema}}` substituted and
             `{{legal_links}}` left for the client. Always null on the imprint, which is an
-            information duty and never a consent gate (decision 7), and null when the Träger
-            authored no sentence — the platform's default then applies.
+            information duty and never a consent gate (decision 7), and null when the centre
+            stored no sentence with its policy.
 
             The cookie/authentication notice is NOT part of this text: it is a fixed, non-editable
             addendum the client renders beneath the sentence.
@@ -589,7 +590,9 @@ components:
           description: >-
             Which rung of the ADR-021 ladder this wording came from. "The privacy policy" without a
             level is not a valid statement (decision 1), so the level is always reported.
-            NONE = nothing is authored anywhere on the chain.
+            This public read serves only DEPARTMENT and AGENCY: a text of the Träger or the
+            platform operator is never served as the centre's (ORISO-Frontend#3068). NONE = the
+            centre published nothing; TENANT and PLATFORM are not returned.
           enum: [ DEPARTMENT, AGENCY, TENANT, PLATFORM, NONE ]
         versionId:
           type: integer
