@@ -16,15 +16,12 @@ import org.springframework.transaction.annotation.Transactional;
  * texts: what a help-seeker is shown before and at Gate 2.
  *
  * <p>Since ADR-021 decision 9 the resolution is not this class's own logic any more — it delegates
- * to {@link LegalTextInheritanceResolver}, which walks the whole ladder department → agency →
- * Träger → platform operator in one place. Before that, this class stopped at the agency level and
- * the two upper rungs were reimplemented on the clients (Admin {@code mergeTranslatedContent},
- * Frontend {@code pickConsentPrivacyContent}), so which document a help-seeker saw depended on
- * which client rendered it.
+ * to {@link LegalTextInheritanceResolver}, which walks the ladder department → agency → Träger →
+ * platform operator in one place. Of that answer this class serves only the two centre levels
+ * (ORISO-Frontend#3068): a help-seeker is never shown a Träger or platform text as the centre's.
  *
- * <p>Draft or never-authored texts still resolve past the department level rather than to nothing —
- * a draft is a provisional working basis, never a document shown to clients, and a Fachbereich
- * still drafting must not blank out a legally required document.
+ * <p>A draft or never-authored Fachbereich text still resolves to the agency-wide one rather than
+ * to nothing — a draft is a provisional working basis, never a document shown to clients.
  */
 @Service
 @RequiredArgsConstructor
@@ -35,8 +32,9 @@ public class DepartmentLegalService {
   private final @NonNull PublicLegalTextRenderer publicLegalTextRenderer;
 
   /**
-   * Loads the legal texts in force for the department, resolved across the ADR-021 levels. The
-   * platform operator's text is never served as the centre's (ORISO-Frontend#3068).
+   * Loads the legal texts the centre published for the department, at the Fachbereich or the
+   * Beratungsstelle level. A text of the Träger or the platform operator is never served as the
+   * centre's (ORISO-Frontend#3068): the answer is then empty with level {@code NONE}.
    *
    * @throws NotFoundException when the (agency, topic) pairing does not exist or the agency is
    *     deleted
@@ -53,13 +51,15 @@ public class DepartmentLegalService {
     // ADR-021 decision 5: substitute what the server owns, leave {{legal_links}} for the client.
     return new DepartmentLegalView(
         publicLegalTextRenderer.render(
-            legalTextInheritanceResolver.resolveDpp(department).withoutPlatformText(), department),
+            legalTextInheritanceResolver.resolveDpp(department).centreTextOnly(), department),
         publicLegalTextRenderer.render(
-            legalTextInheritanceResolver.resolveImprint(department).withoutPlatformText(), department));
+            legalTextInheritanceResolver.resolveImprint(department).centreTextOnly(), department));
   }
 
   /**
-   * Whether the department has a data protection policy in force at all, across the whole chain.
+   * Whether the centre published a data protection policy for the department, at the Fachbereich
+   * or the Beratungsstelle level. A policy of the Träger or the platform does not count
+   * (ORISO-Frontend#3068).
    *
    * <p>This is the flag the registration search reports as {@code hasPublishedDpp}. It used to be
    * computed from the department level alone while this service already fell back to the
@@ -68,7 +68,7 @@ public class DepartmentLegalService {
    */
   @Transactional(readOnly = true)
   public boolean hasResolvableDpp(AgencyTopic department) {
-    return legalTextInheritanceResolver.resolveDpp(department).withoutPlatformText().isPresent();
+    return legalTextInheritanceResolver.resolveDpp(department).centreTextOnly().isPresent();
   }
 
   private void assertAgencyIsNotDeleted(Agency agency) {

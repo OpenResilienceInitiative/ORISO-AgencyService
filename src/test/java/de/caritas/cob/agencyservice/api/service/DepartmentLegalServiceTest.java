@@ -124,6 +124,37 @@ class DepartmentLegalServiceTest {
     assertThat(view.dpp().sourceLevel()).isEqualTo(LegalTextSourceLevel.NONE);
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(
+      value = LegalTextSourceLevel.class,
+      names = {"TENANT", "PLATFORM"})
+  void getPublishedDepartmentLegal_Should_returnNoContent_When_onlyALevelAboveTheCentreHasAText(
+      LegalTextSourceLevel levelAboveTheCentre) {
+    var department = department(null);
+    var inherited =
+        new ResolvedLegalText("{\"de\":\"<p>Text</p>\"}", null, levelAboveTheCentre, null);
+    when(legalTextInheritanceResolver.resolveDpp(department)).thenReturn(inherited);
+    when(legalTextInheritanceResolver.resolveImprint(department)).thenReturn(inherited);
+
+    var view = service.getPublishedDepartmentLegal(7L, 42L);
+
+    // ORISO-Frontend#3068: neither the Träger's nor the platform's text is served as the centre's.
+    assertThat(view.dppContent()).isNull();
+    assertThat(view.imprintContent()).isNull();
+    assertThat(view.dpp().sourceLevel()).isEqualTo(LegalTextSourceLevel.NONE);
+    assertThat(view.imprint().sourceLevel()).isEqualTo(LegalTextSourceLevel.NONE);
+  }
+
+  @Test
+  void hasResolvableDpp_Should_beFalse_When_onlyTheTraegerHasAPolicy() {
+    var department = AgencyTopic.builder().id(4711L).topicId(42L).build();
+    when(legalTextInheritanceResolver.resolveDpp(department))
+        .thenReturn(
+            new ResolvedLegalText("{\"de\":\"x\"}", null, LegalTextSourceLevel.TENANT, null));
+
+    assertThat(service.hasResolvableDpp(department)).isFalse();
+  }
+
   @Test
   void getPublishedDepartmentLegal_Should_throwNotFound_When_departmentMissing() {
     when(agencyTopicRepository.findByAgency_IdAndTopicId(7L, 99L)).thenReturn(Optional.empty());

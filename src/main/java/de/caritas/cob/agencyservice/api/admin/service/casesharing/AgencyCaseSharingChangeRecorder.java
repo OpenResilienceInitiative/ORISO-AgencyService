@@ -7,6 +7,7 @@ import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseS
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingStateRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
@@ -40,6 +41,10 @@ import org.springframework.stereotype.Service;
  *       case handover. Consequence: a change of the own mode is recorded even if a Träger
  *       requirement, unknown at that moment, kept the effective model unchanged. A warning is
  *       logged, and the save of the centre never fails because of this log.
+ *   <li><b>Fallback and the last seen model (ORISO-UserService#2056):</b> a row written without
+ *       tenant data also sets the last seen model to its fallback value. If that value was wrong,
+ *       {@link AgencyCaseSharingParentRuleLog} writes a {@code PARENT_POLICY} row on its next run
+ *       that brings the log back to the model that really applies.
  *   <li><b>Actor (ORISO-Admin#1368):</b> the display name ({@link
  *       de.caritas.cob.agencyservice.api.util.ActorDisplayName}, never the login) and whether a
  *       person or the system acted. The row stays atomic with the change it records, so the name
@@ -56,6 +61,7 @@ public class AgencyCaseSharingChangeRecorder {
   static final int NAME_MAX_LENGTH = 255;
 
   private final @NonNull AgencyCaseSharingChangeRepository repository;
+  private final @NonNull AgencyCaseSharingStateRepository states;
   private final @NonNull TenantService tenantService;
   private final @NonNull AuthenticatedUser authenticatedUser;
 
@@ -100,8 +106,24 @@ public class AgencyCaseSharingChangeRecorder {
         AgencyCaseSharingChangeSource.AGENCY_CREATED);
   }
 
+  /**
+   * Writes the row of a change that came from the Träger or platform (ORISO-UserService#2056):
+   * the centre was not touched, its effective model moved from {@code previous} to {@code next}.
+   * Called by {@link AgencyCaseSharingParentRuleLog} outside a request, so the actor is the
+   * system.
+   */
+  public void recordParentPolicyChange(
+      Long agencyId, Long tenantId, AgencyCaseSharingMode previous, AgencyCaseSharingMode next) {
+    save(agencyId, tenantId, previous, next, AgencyCaseSharingChangeSource.PARENT_POLICY);
+  }
+
+  /**
+   * Every row also sets the centre's last seen model, in the same transaction, so {@link
+   * AgencyCaseSharingParentRuleLog} never reports a change that is already in the log.
+   */
   private void save(Long agencyId, Long tenantId, AgencyCaseSharingMode previous,
       AgencyCaseSharingMode next, AgencyCaseSharingChangeSource source) {
+    states.remember(agencyId, next);
     repository.save(
         AgencyCaseSharingChange.builder()
             .agencyId(agencyId)

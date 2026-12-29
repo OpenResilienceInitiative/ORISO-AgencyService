@@ -388,6 +388,36 @@ public class AgencyServiceTest {
   }
 
   @Test
+  public void getListOfAgencies_Should_NotReportATextOfTheTraegerAsPublishedByTheCentre()
+      throws MissingConsultingTypeException {
+
+    // ORISO-Frontend#3068: the flags decide whether a client offers "the centre's" privacy policy
+    // and imprint. A text only the Träger wrote is not the centre's, so both stay false.
+    Agency agency = LegallyReleasedAgency.builder().id(100L).name("Zentrum").consultingTypeId(CONSULTING_TYPE_SUCHT)
+        .build();
+    AgencyTopic departmentWithoutCentreText = AgencyTopic.builder().agency(agency).topicId(1L).build();
+    ReflectionTestUtils.setField(agency, "agencyTopics", List.of(departmentWithoutCentreText));
+
+    when(legalTextInheritanceResolver.resolveDppForList(org.mockito.ArgumentMatchers.eq(departmentWithoutCentreText), any(), any()))
+        .thenReturn(resolved(LegalTextSourceLevel.TENANT));
+    when(legalTextInheritanceResolver.resolveImprintForList(org.mockito.ArgumentMatchers.eq(departmentWithoutCentreText), any(), any()))
+        .thenReturn(resolved(LegalTextSourceLevel.TENANT));
+
+    when(agencyRepository.searchWithoutTopic(VALID_POSTCODE, VALID_POSTCODE_LENGTH,
+        CONSULTING_TYPE_SUCHT, AGE, GENDER, COUNSELLING_RELATION, TENANT_ID))
+        .thenReturn(List.of(agency));
+    when(consultingTypeManager.getConsultingTypeSettings(Mockito.anyInt()))
+        .thenReturn(CONSULTING_TYPE_SETTINGS_WITH_WHITESPOT_AGENCY);
+
+    var result =
+        agencyService.getAgencies(Optional.of(VALID_POSTCODE), CONSULTING_TYPE_SUCHT,
+            Optional.empty());
+
+    assertEquals(Boolean.FALSE, result.get(0).getDepartments().get(0).getHasPublishedDpp());
+    assertEquals(Boolean.FALSE, result.get(0).getDepartments().get(0).getHasPublishedImprint());
+  }
+
+  @Test
   public void getListOfAgencies_Should_ReturnWhiteSpotAgency_WhenNoAgencyFoundForGivenPostcodeAndAgencyHasSetWhiteSpotAgency()
       throws MissingConsultingTypeException {
 
