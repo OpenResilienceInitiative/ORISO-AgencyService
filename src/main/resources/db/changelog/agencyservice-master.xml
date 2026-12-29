@@ -137,4 +137,7 @@
   <include file="db/changelog/changeset/0046_agency_matching_criteria/0046_changeSet.xml"/>
   <!-- ORISO-Admin#1368: display name of the actor in the case sharing log; additive, nullable. -->
   <include file="db/changelog/changeset/0047_agency_case_sharing_change_display_name/0047_changeSet.xml"/>
+  <!-- ORISO-UserService#2056: last seen effective case sharing model per centre, so a rule change
+       of the Traeger or platform reaches the case sharing log. Additive. -->
+  <include file="db/changelog/changeset/0048_agency_case_sharing_state/0048_changeSet.xml"/>
 </databaseChangeLog>

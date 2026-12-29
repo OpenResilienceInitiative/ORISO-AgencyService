@@ -147,6 +147,21 @@ public interface AgencyRepository extends JpaRepository<Agency, Long> {
 
   List<Agency> findAllByDeleteDateNotNull();
 
+  /** What the effective case sharing model of a centre is resolved from (#2056). */
+  interface CaseSharingInput {
+    Long getId();
+
+    Long getTenantId();
+
+    String getSettings();
+
+    boolean isTeamAgency();
+  }
+
+  @Query("select a.id as id, a.tenantId as tenantId, a.settings as settings, "
+      + "a.teamAgency as teamAgency from Agency a where a.deleteDate is null order by a.id")
+  List<CaseSharingInput> findCaseSharingInputs();
+
   /** Recipients of a Träger's "all Beratungsstellen" forward (ORISO-AgencyService#303). */
   List<Agency> findByTenantIdAndDeleteDateNullOrderByIdAsc(Long tenantId);
 

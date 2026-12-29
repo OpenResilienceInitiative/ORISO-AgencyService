@@ -2,7 +2,6 @@ package de.caritas.cob.agencyservice.api.admin.service.casesharing;
 
 import de.caritas.cob.agencyservice.api.admin.service.agency.AgencyAdminSearchService;
 import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeDTO;
-import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeDTO.SourceEnum;
 import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingChangeListDTO;
 import de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode;
 import de.caritas.cob.agencyservice.api.repository.agency.Agency;
@@ -207,7 +206,7 @@ public class AgencyCaseSharingChangeQueryService {
             .fromValue(actorKind(change, technicalServiceIdentity::isSubject).name()))
         .previousModel(modelOrNull(change.getPreviousModel()))
         .newModel(modelOrNull(change.getNewModel()))
-        .source(SourceEnum.fromValue(change.getSource().name()));
+        .source(change.getSource().name());
   }
 
   static String formatUtc(LocalDateTime utc) {
