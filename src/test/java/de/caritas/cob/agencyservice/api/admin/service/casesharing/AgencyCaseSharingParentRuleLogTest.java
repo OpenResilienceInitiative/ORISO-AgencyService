@@ -3,7 +3,6 @@ package de.caritas.cob.agencyservice.api.admin.service.casesharing;
 import static de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER;
 import static de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE;
 import static de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING;
-import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.lenient;
@@ -32,7 +31,6 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.support.TransactionOperations;
@@ -67,7 +65,7 @@ class AgencyCaseSharingParentRuleLogTest {
             tenantContextProvider,
             TransactionOperations.withoutTransaction());
     lenient().when(states.findAll()).thenReturn(List.of());
-    lenient().when(states.findById(anyLong())).thenReturn(Optional.empty());
+    lenient().when(states.findLockedById(anyLong())).thenReturn(Optional.empty());
   }
 
   @Test
@@ -134,10 +132,24 @@ class AgencyCaseSharingParentRuleLogTest {
 
     job.run();
 
-    var saved = ArgumentCaptor.forClass(AgencyCaseSharingState.class);
-    verify(states).save(saved.capture());
-    assertThat(saved.getValue().getAgencyId()).isEqualTo(AGENCY_ID);
-    assertThat(saved.getValue().getMode()).isEqualTo(NONE);
+    verify(states).remember(AGENCY_ID, NONE);
+    verifyNoInteractions(recorder);
+  }
+
+  /** A stored model this version does not know must not stop the run for every centre. */
+  @Test
+  void treatsTheCentreAsNew_When_ItsStoredModelIsUnreadable() {
+    centre(null, false);
+    var unreadable = org.mockito.Mockito.mock(AgencyCaseSharingState.class);
+    when(unreadable.getAgencyId()).thenReturn(AGENCY_ID);
+    when(unreadable.getMode()).thenReturn(null);
+    when(states.findAll()).thenReturn(List.of(unreadable));
+    when(states.findLockedById(AGENCY_ID)).thenReturn(Optional.of(unreadable));
+    traeger(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED);
+
+    job.run();
+
+    verify(states).remember(AGENCY_ID, NONE);
     verifyNoInteractions(recorder);
   }
 
@@ -147,14 +159,14 @@ class AgencyCaseSharingParentRuleLogTest {
     centre(null, false);
     when(states.findAll())
         .thenReturn(List.of(new AgencyCaseSharingState(AGENCY_ID, CASE_HANDOVER)));
-    when(states.findById(AGENCY_ID))
+    when(states.findLockedById(AGENCY_ID))
         .thenReturn(Optional.of(new AgencyCaseSharingState(AGENCY_ID, TEAM_COUNSELLING)));
     traeger(CaseSharingMode.TEAM_COUNSELLING, PermissionPolicyMode.SUGGESTED);
 
     job.run();
 
     verifyNoInteractions(recorder);
-    verify(states, never()).save(any());
+    verify(states, never()).remember(any(), any());
   }
 
   /** Resolving without the Träger would report changes that did not happen. */
@@ -169,7 +181,7 @@ class AgencyCaseSharingParentRuleLogTest {
 
     verifyNoInteractions(recorder);
     verify(agencies, never()).findLockedById(any());
-    verify(states, never()).save(any());
+    verify(states, never()).remember(any(), any());
   }
 
   @Test
@@ -218,7 +230,7 @@ class AgencyCaseSharingParentRuleLogTest {
   private void seen(AgencyCaseSharingMode model) {
     var state = new AgencyCaseSharingState(AGENCY_ID, model);
     when(states.findAll()).thenReturn(List.of(state));
-    lenient().when(states.findById(AGENCY_ID)).thenReturn(Optional.of(state));
+    lenient().when(states.findLockedById(AGENCY_ID)).thenReturn(Optional.of(state));
   }
 
   private void traeger(CaseSharingMode value, PermissionPolicyMode mode) {

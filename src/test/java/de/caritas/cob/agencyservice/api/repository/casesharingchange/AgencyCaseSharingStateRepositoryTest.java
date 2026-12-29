@@ -29,33 +29,46 @@ class AgencyCaseSharingStateRepositoryTest {
   @Autowired private AgencyRepository agencyRepository;
 
   @Test
-  void save_Should_InsertOnceAndThenOverwriteTheCentresRow() {
-    states.save(new AgencyCaseSharingState(7L, AgencyCaseSharingMode.CASE_HANDOVER));
+  void remember_Should_InsertOnceAndThenOverwriteTheCentresRow() {
+    states.remember(7L, AgencyCaseSharingMode.CASE_HANDOVER);
     em.flush();
     em.clear();
 
-    states.save(new AgencyCaseSharingState(7L, AgencyCaseSharingMode.TEAM_COUNSELLING));
+    states.remember(7L, AgencyCaseSharingMode.TEAM_COUNSELLING);
     em.flush();
     em.clear();
 
-    assertThat(states.findAll()).hasSize(1);
-    assertThat(states.findById(7L).orElseThrow().getMode())
+    assertThat(states.findAll()).filteredOn(state -> state.getAgencyId().equals(7L)).hasSize(1);
+    assertThat(states.findLockedById(7L).orElseThrow().getMode())
         .isEqualTo(AgencyCaseSharingMode.TEAM_COUNSELLING);
   }
 
   @Test
+  void getMode_Should_BeNull_When_TheStoredValueIsNoKnownModel() {
+    em.getEntityManager()
+        .createNativeQuery(
+            "insert into agency_case_sharing_state (agency_id, model, update_date)"
+                + " values (8, 'RETIRED_MODEL', CURRENT_TIMESTAMP)")
+        .executeUpdate();
+
+    assertThat(states.findLockedById(8L).orElseThrow().getMode()).isNull();
+  }
+
+  @Test
   void findCaseSharingInputs_Should_ReturnWhatTheModelIsResolvedFrom_WithoutDeletedCentres() {
-    persistAgency("deleted", null, false, LocalDateTime.now());
+    final var deleted = persistAgency("deleted", null, false, LocalDateTime.now());
     final var kept = persistAgency("kept", "{\"caseSharingMode\":\"NONE\"}", true, null);
     em.clear();
 
+    // Other tests of the shared test database may have left centres behind.
     var inputs = agencyRepository.findCaseSharingInputs();
+    var mine = inputs.stream().filter(input -> kept.getId().equals(input.getId())).toList();
 
-    assertThat(inputs).hasSize(1);
-    assertThat(inputs.get(0).getId()).isEqualTo(kept.getId());
-    assertThat(inputs.get(0).getTenantId()).isEqualTo(3L);
-    assertThat(inputs.get(0).getSettings()).isEqualTo("{\"caseSharingMode\":\"NONE\"}");
-    assertThat(inputs.get(0).isTeamAgency()).isTrue();
+    assertThat(inputs).noneMatch(input -> deleted.getId().equals(input.getId()));
+    assertThat(mine).hasSize(1);
+    assertThat(mine.get(0).getTenantId()).isEqualTo(3L);
+    assertThat(mine.get(0).getSettings()).isEqualTo("{\"caseSharingMode\":\"NONE\"}");
+    assertThat(mine.get(0).isTeamAgency()).isTrue();
   }
 
   private Agency persistAgency(

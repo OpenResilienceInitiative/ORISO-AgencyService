@@ -45,7 +45,8 @@ import org.springframework.transaction.support.TransactionOperations;
  *       without it: that would report changes that did not happen.
  *   <li>The row is written when the change is noticed, up to one run after it happened, and names
  *       the system as actor. A rule that is changed and changed back between two runs leaves no
- *       row.
+ *       row. Neither does a rule change that the centre's own change follows before the next run:
+ *       the centre's row then starts from the model the new rule gave it.
  * </ul>
  */
 @Component
@@ -87,11 +88,9 @@ public class AgencyCaseSharingParentRuleLog {
       return;
     }
     var tenants = tenantsOf(centres);
-    Map<Long, AgencyCaseSharingMode> seen =
-        states.findAll().stream()
-            .collect(
-                Collectors.toMap(
-                    AgencyCaseSharingState::getAgencyId, AgencyCaseSharingState::getMode));
+    // HashMap: an unreadable stored model is kept as null, and that centre counts as new.
+    Map<Long, AgencyCaseSharingMode> seen = new HashMap<>();
+    states.findAll().forEach(state -> seen.put(state.getAgencyId(), state.getMode()));
     for (var centre : centres) {
       var tenant = tenants.get(centre.getTenantId());
       if (tenant == null) {
@@ -120,9 +119,10 @@ public class AgencyCaseSharingParentRuleLog {
         AgencyCaseSharingResolver.resolve(
                 settings.toSettings(locked.getSettings()), locked.isTeamAgency(), tenant)
             .getValue();
-    var before = states.findById(agencyId).map(AgencyCaseSharingState::getMode).orElse(null);
+    var before =
+        states.findLockedById(agencyId).map(AgencyCaseSharingState::getMode).orElse(null);
     if (before == null) {
-      states.save(new AgencyCaseSharingState(agencyId, now));
+      states.remember(agencyId, now);
     } else if (before != now) {
       recorder.recordParentPolicyChange(agencyId, locked.getTenantId(), before, now);
     }

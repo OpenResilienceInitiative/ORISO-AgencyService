@@ -319,12 +319,6 @@ class AgencyCaseSharingChangeRecorderTest {
   void everyRow_Should_AlsoRememberTheCentresNewModel() {
     recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
 
-    var state =
-        ArgumentCaptor.forClass(
-            de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingState
-                .class);
-    verify(states).save(state.capture());
-    assertThat(state.getValue().getAgencyId()).isEqualTo(AGENCY_ID);
-    assertThat(state.getValue().getMode()).isEqualTo(NONE);
+    verify(states).remember(AGENCY_ID, NONE);
   }
 }

@@ -39,7 +39,17 @@ public class AgencyCaseSharingState {
     this.updateDate = LocalDateTime.now(ZoneOffset.UTC);
   }
 
+  /** Null if the stored value is not a model this version knows; the centre then counts as new. */
   public AgencyCaseSharingMode getMode() {
-    return AgencyCaseSharingMode.fromValue(model);
+    try {
+      return AgencyCaseSharingMode.fromValue(model);
+    } catch (IllegalArgumentException unknown) {
+      return null;
+    }
+  }
+
+  void seenWith(AgencyCaseSharingMode model) {
+    this.model = model.getValue();
+    this.updateDate = LocalDateTime.now(ZoneOffset.UTC);
   }
 }

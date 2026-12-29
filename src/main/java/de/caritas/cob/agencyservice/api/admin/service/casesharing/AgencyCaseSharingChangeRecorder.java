@@ -7,7 +7,6 @@ import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseS
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource;
-import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingState;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingStateRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
@@ -43,6 +42,10 @@ import org.springframework.stereotype.Service;
  *       only {@code teamAgency} resolves to the same model before and after, so it is not
  *       recorded. A warning is logged in both cases, and the save of the centre never fails
  *       because of this log.
+ *   <li><b>Fallback and the last seen model (ORISO-UserService#2056):</b> a row written without
+ *       tenant data also sets the last seen model to its fallback value. If that value was wrong,
+ *       {@link AgencyCaseSharingParentRuleLog} writes a {@code PARENT_POLICY} row on its next run
+ *       that brings the log back to the model that really applies.
  *   <li><b>Actor (ORISO-Admin#1368):</b> the display name ({@link
  *       de.caritas.cob.agencyservice.api.util.ActorDisplayName}, never the login) and whether a
  *       person or the system acted. The row stays atomic with the change it records, so the name
@@ -127,7 +130,7 @@ public class AgencyCaseSharingChangeRecorder {
    */
   private void save(Long agencyId, Long tenantId, AgencyCaseSharingMode previous,
       AgencyCaseSharingMode next, AgencyCaseSharingChangeSource source) {
-    states.save(new AgencyCaseSharingState(agencyId, next));
+    states.remember(agencyId, next);
     repository.save(
         AgencyCaseSharingChange.builder()
             .agencyId(agencyId)
