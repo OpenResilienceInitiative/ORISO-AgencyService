@@ -93,4 +93,17 @@ class AgencyCaseSharingChangeFilterTest {
             () -> AgencyCaseSharingChangeFilter.of(null, null, null, null, List.of("LOGIN")))
         .isInstanceOf(BadRequestException.class);
   }
+
+  /** ORISO-UserService#2056. */
+  @Test
+  void parentPolicy_Should_BeAnAllowedType() {
+    var filter =
+        AgencyCaseSharingChangeFilter.of(null, null, null, null, List.of("parent_policy"));
+
+    assertThat(filter.sources())
+        .isEqualTo(
+            Set.of(
+                de.caritas.cob.agencyservice.api.repository.casesharingchange
+                    .AgencyCaseSharingChangeSource.PARENT_POLICY));
+  }
 }

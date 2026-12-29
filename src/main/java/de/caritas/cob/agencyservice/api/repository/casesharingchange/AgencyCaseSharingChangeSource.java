@@ -7,5 +7,11 @@ public enum AgencyCaseSharingChangeSource {
   /** The centre's own {@code settings.caseSharingMode} was changed in the agency settings. */
   AGENCY_SETTINGS,
   /** The centre's {@code teamAgency} flag was changed via the agency type. */
-  AGENCY_TYPE
+  AGENCY_TYPE,
+  /**
+   * The centre was not touched: a rule of its Träger or of the platform changed (a choice, a new
+   * requirement or a lifted one) and the centre's effective model followed
+   * (ORISO-UserService#2056). Written by the system when it notices the change.
+   */
+  PARENT_POLICY
 }

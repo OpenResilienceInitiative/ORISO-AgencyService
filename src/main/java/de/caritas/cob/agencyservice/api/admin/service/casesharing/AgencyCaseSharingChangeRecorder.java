@@ -7,6 +7,8 @@ import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseS
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingState;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingStateRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
@@ -57,6 +59,7 @@ public class AgencyCaseSharingChangeRecorder {
   static final int NAME_MAX_LENGTH = 255;
 
   private final @NonNull AgencyCaseSharingChangeRepository repository;
+  private final @NonNull AgencyCaseSharingStateRepository states;
   private final @NonNull TenantService tenantService;
   private final @NonNull AuthenticatedUser authenticatedUser;
 
@@ -107,8 +110,24 @@ public class AgencyCaseSharingChangeRecorder {
         AgencyCaseSharingChangeSource.AGENCY_CREATED);
   }
 
+  /**
+   * Writes the row of a change that came from the Träger or platform (ORISO-UserService#2056):
+   * the centre was not touched, its effective model moved from {@code previous} to {@code next}.
+   * Called by {@link AgencyCaseSharingParentRuleLog} outside a request, so the actor is the
+   * system.
+   */
+  public void recordParentPolicyChange(
+      Long agencyId, Long tenantId, AgencyCaseSharingMode previous, AgencyCaseSharingMode next) {
+    save(agencyId, tenantId, previous, next, AgencyCaseSharingChangeSource.PARENT_POLICY);
+  }
+
+  /**
+   * Every row also sets the centre's last seen model, in the same transaction, so {@link
+   * AgencyCaseSharingParentRuleLog} never reports a change that is already in the log.
+   */
   private void save(Long agencyId, Long tenantId, AgencyCaseSharingMode previous,
       AgencyCaseSharingMode next, AgencyCaseSharingChangeSource source) {
+    states.save(new AgencyCaseSharingState(agencyId, next));
     repository.save(
         AgencyCaseSharingChange.builder()
             .agencyId(agencyId)

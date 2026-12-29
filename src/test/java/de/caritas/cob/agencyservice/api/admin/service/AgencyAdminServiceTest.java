@@ -1052,7 +1052,10 @@ class AgencyAdminServiceTest {
         de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository.class);
     ReflectionTestUtils.setField(agencyAdminService, "caseSharingChangeRecorder",
         new de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeRecorder(
-            changeRepository, tenantService, authenticatedUser));
+            changeRepository,
+            mock(de.caritas.cob.agencyservice.api.repository.casesharingchange
+                .AgencyCaseSharingStateRepository.class),
+            tenantService, authenticatedUser));
     var changeCaptor = ArgumentCaptor.forClass(
         de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChange.class);
 

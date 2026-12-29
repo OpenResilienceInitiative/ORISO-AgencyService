@@ -44,6 +44,8 @@ class AgencyCaseSharingChangeRecorderTest {
   private static final long TENANT_ID = 3L;
 
   @Mock AgencyCaseSharingChangeRepository repository;
+  @Mock de.caritas.cob.agencyservice.api.repository.casesharingchange
+      .AgencyCaseSharingStateRepository states;
   @Mock TenantService tenantService;
   @Mock AuthenticatedUser authenticatedUser;
   @InjectMocks AgencyCaseSharingChangeRecorder recorder;
@@ -285,5 +287,44 @@ class AgencyCaseSharingChangeRecorderTest {
             new CaseSharingPolicies()
                 .mode(new CaseSharingModePermissionPolicy().value(value).mode(mode)))
         .id(TENANT_ID);
+  }
+
+  /** ORISO-UserService#2056: the row of a change that came from the Träger or platform. */
+  @Test
+  void parentPolicyRow_Should_NameTheSystemAndTheModels() {
+    when(authenticatedUser.getUserId()).thenThrow(new IllegalStateException("no request"));
+    lenient()
+        .when(authenticatedUser.isServiceAccount())
+        .thenThrow(new IllegalStateException("no request"));
+
+    recorder.recordParentPolicyChange(AGENCY_ID, TENANT_ID, CASE_HANDOVER, TEAM_COUNSELLING);
+
+    var captor = ArgumentCaptor.forClass(AgencyCaseSharingChange.class);
+    verify(repository).save(captor.capture());
+    assertThat(captor.getValue().getSource())
+        .isEqualTo(
+            de.caritas.cob.agencyservice.api.repository.casesharingchange
+                .AgencyCaseSharingChangeSource.PARENT_POLICY);
+    assertThat(captor.getValue().getPreviousModel()).isEqualTo("CASE_HANDOVER");
+    assertThat(captor.getValue().getNewModel()).isEqualTo("TEAM_COUNSELLING");
+    assertThat(captor.getValue().getChangedByUserId()).isNull();
+    assertThat(captor.getValue().getChangedByKind())
+        .isEqualTo(
+            de.caritas.cob.agencyservice.api.repository.casesharingchange
+                .AgencyCaseSharingChangeActorKind.SYSTEM);
+  }
+
+  /** #2056: so the parent rule job never reports a change that is already in the log. */
+  @Test
+  void everyRow_Should_AlsoRememberTheCentresNewModel() {
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+
+    var state =
+        ArgumentCaptor.forClass(
+            de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingState
+                .class);
+    verify(states).save(state.capture());
+    assertThat(state.getValue().getAgencyId()).isEqualTo(AGENCY_ID);
+    assertThat(state.getValue().getMode()).isEqualTo(NONE);
   }
 }
