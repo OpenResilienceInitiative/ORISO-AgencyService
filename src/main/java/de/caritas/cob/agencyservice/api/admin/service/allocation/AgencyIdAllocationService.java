@@ -2,6 +2,7 @@ package de.caritas.cob.agencyservice.api.admin.service.allocation;
 
 import static de.caritas.cob.agencyservice.api.exception.httpresponses.HttpStatusExceptionReason.AGENCY_ID_NOT_AVAILABLE;
 
+import de.caritas.cob.agencyservice.api.admin.service.allocation.AgencyIdAllocationMetrics.Event;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.BadRequestException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.ConflictException;
 import de.caritas.cob.agencyservice.api.exception.httpresponses.InternalServerErrorException;
@@ -62,10 +63,11 @@ public class AgencyIdAllocationService {
   private final TenantService tenantService;
   private final JdbcTemplate jdbcTemplate;
   private final TransactionTemplate reservationAttemptTransaction;
+  private final AgencyIdAllocationMetrics metrics;
 
   public AgencyIdAllocationService(AgencyIdReservationRepository reservationRepository,
       TenantService tenantService, JdbcTemplate jdbcTemplate,
-      PlatformTransactionManager transactionManager) {
+      PlatformTransactionManager transactionManager, AgencyIdAllocationMetrics metrics) {
     this.reservationRepository = reservationRepository;
     this.tenantService = tenantService;
     this.jdbcTemplate = jdbcTemplate;
@@ -74,6 +76,7 @@ public class AgencyIdAllocationService {
     this.reservationAttemptTransaction = new TransactionTemplate(transactionManager);
     this.reservationAttemptTransaction
         .setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    this.metrics = metrics;
   }
 
   /** Returns the authoritative state of the given agency ID. */
@@ -130,6 +133,7 @@ public class AgencyIdAllocationService {
     var reservation = reservationRepository.findById(agencyId)
         .orElseThrow(NotFoundException::new);
     reservationRepository.delete(reservation);
+    metrics.recordAfterCommit(Event.RELEASED);
   }
 
   /**
@@ -151,6 +155,7 @@ public class AgencyIdAllocationService {
       throw new ConflictException(AGENCY_ID_NOT_AVAILABLE);
     }
     reservationRepository.delete(reservation);
+    metrics.recordAfterCommit(Event.RELEASED);
   }
 
   @Transactional
@@ -162,6 +167,7 @@ public class AgencyIdAllocationService {
     if (deleted != 1) {
       throw new org.springframework.security.access.AccessDeniedException("Reservation proof required");
     }
+    metrics.recordAfterCommit(Event.RELEASED);
   }
 
   public String newlyReservedProof(long agencyId) {
@@ -235,7 +241,7 @@ public class AgencyIdAllocationService {
           agencyId, tenantId, name);
     } catch (DataIntegrityViolationException | ConcurrencyFailureException e) {
       log.warn("Agency ID {} was assigned concurrently while claiming its reservation", agencyId);
-      throw new ConflictException(AGENCY_ID_NOT_AVAILABLE);
+      throw collision();
     }
     advanceIdSequenceBeyond(agencyId);
   }
@@ -298,7 +304,7 @@ public class AgencyIdAllocationService {
           agencyId);
     } catch (DataIntegrityViolationException | ConcurrencyFailureException e) {
       log.warn("Agency creation generated ID {} which is reserved by an open invite", agencyId);
-      throw new ConflictException(AGENCY_ID_NOT_AVAILABLE);
+      throw collision();
     }
     jdbcTemplate.update("DELETE FROM agency_id_reservation WHERE agency_id = ?", agencyId);
   }
@@ -326,13 +332,13 @@ public class AgencyIdAllocationService {
         reservationRepository.saveAndFlush(
             AgencyIdReservation.newReservation(agencyId, tenantId));
         if (isAssigned(agencyId)) {
-          throw new ConflictException(AGENCY_ID_NOT_AVAILABLE);
+          throw collision();
         }
         return agencyId;
       });
     } catch (DataIntegrityViolationException | ConcurrencyFailureException e) {
       log.info("Agency ID {} was reserved or assigned concurrently", agencyId);
-      throw new ConflictException(AGENCY_ID_NOT_AVAILABLE);
+      throw collision();
     }
   }
 
@@ -352,14 +358,23 @@ public class AgencyIdAllocationService {
           return candidate;
         });
         if (reservedId != null) {
+          metrics.record(Event.AUTO_ALLOCATED);
           return reservedId;
         }
+        metrics.record(Event.COLLISION);
       } catch (DataIntegrityViolationException | ConcurrencyFailureException e) {
+        metrics.record(Event.COLLISION);
         log.info("Lost AUTO reservation race for agency ID {}, retrying", candidate);
       }
     }
     log.warn("Could not auto-reserve an agency ID within {} attempts", MAX_AUTO_ATTEMPTS);
+    metrics.record(Event.EXHAUSTED);
     throw new ConflictException(AGENCY_ID_NOT_AVAILABLE);
+  }
+
+  private ConflictException collision() {
+    metrics.record(Event.COLLISION);
+    return new ConflictException(AGENCY_ID_NOT_AVAILABLE);
   }
 
   /**
