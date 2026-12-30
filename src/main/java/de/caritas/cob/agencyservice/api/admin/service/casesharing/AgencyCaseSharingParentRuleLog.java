@@ -116,8 +116,7 @@ public class AgencyCaseSharingParentRuleLog {
       return;
     }
     var now =
-        AgencyCaseSharingResolver.resolve(
-                settings.toSettings(locked.getSettings()), locked.isTeamAgency(), tenant)
+        AgencyCaseSharingResolver.resolve(settings.toSettings(locked.getSettings()), tenant)
             .getValue();
     var before =
         states.findLockedById(agencyId).map(AgencyCaseSharingState::getMode).orElse(null);
@@ -129,8 +128,7 @@ public class AgencyCaseSharingParentRuleLog {
   }
 
   private AgencyCaseSharingMode effective(CaseSharingInput centre, RestrictedTenantDTO tenant) {
-    return AgencyCaseSharingResolver.resolve(
-            settings.toSettings(centre.getSettings()), centre.isTeamAgency(), tenant)
+    return AgencyCaseSharingResolver.resolve(settings.toSettings(centre.getSettings()), tenant)
         .getValue();
   }
 

@@ -271,6 +271,29 @@ public class AgencyServiceTest {
         .extracting(POSTCODE).contains(POSTCODE);
   }
 
+  /** ORISO-TenantService#374, product decision of 2026-12-24: UserService opens no team case here. */
+  @Test
+  public void getAgencies_With_Ids_Should_ServeNoTeamCentre_When_TheTraegerHasCaseHandoverOff() {
+    Agency formerTeamCentre = LegallyReleasedAgency.builder().id(104L).name("Team for years")
+        .tenantId(14L).consultingTypeId(CONSULTING_TYPE_SUCHT).teamAgency(true).build();
+    ensureAgencyTopics(formerTeamCentre);
+    when(agencyRepository.findByIdIn(List.of(104L))).thenReturn(List.of(formerTeamCentre));
+    var noCaseSharing = new RestrictedTenantDTO(
+        java.util.Map.of("caseHandoverEnabled",
+            new de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy()
+                .value(false)
+                .mode(de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode.SUGGESTED)),
+        null, null).id(14L);
+    Mockito.lenient().when(tenantService.getRestrictedTenantDataByTenantId(14L)).thenReturn(noCaseSharing);
+    Mockito.lenient().when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(noCaseSharing));
+    Mockito.lenient().when(tenantService.getRestrictedTenantDataForPermissionPolicies(14L)).thenReturn(noCaseSharing);
+
+    var served = agencyService.getAgencies(List.of(104L)).get(0);
+
+    assertEquals(Boolean.FALSE, served.getTeamAgency());
+    assertEquals("NONE", served.getSettings().getCaseSharing().getValue().getValue());
+  }
+
   @Test
   public void getListOfAgencies_Should_serveTheEffectiveTeamFlag_When_theCentreChoseACaseSharingMode()
       throws MissingConsultingTypeException {

@@ -248,7 +248,7 @@ class AgencyAdminServiceTest {
     agencyAdminService.createAgency(agencyDTO);
 
     verify(caseSharingChangeRecorder).recordCreation(agency.getId(), agency.getTenantId(),
-        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE, true);
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE);
   }
 
   @Test
@@ -912,8 +912,8 @@ class AgencyAdminServiceTest {
 
     verify(caseSharingChangeRecorder).recordIfEffectiveModelChanged(
         agency.getId(), agency.getTenantId(),
-        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER, false,
-        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING, true,
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER,
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING,
         de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
   }
 
@@ -1007,8 +1007,7 @@ class AgencyAdminServiceTest {
         () -> agencyAdminService.updateAgency(AGENCY_ID, update));
 
     verify(caseSharingChangeRecorder, never()).recordIfEffectiveModelChanged(
-        any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any(),
-        org.mockito.ArgumentMatchers.anyBoolean(), any());
+        any(), any(), any(), any(), any());
   }
 
   @Test
@@ -1023,16 +1022,15 @@ class AgencyAdminServiceTest {
   }
 
   @Test
-  void changeAgencyType_Should_passTeamAgencyBeforeAndAfterToTheChangeLog() {
+  void changeAgencyType_Should_notTouchTheCaseSharingLog() {
     var agency = this.easyRandom.nextObject(Agency.class);
     agency.setTeamAgency(false);
     when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.of(agency));
 
     agencyAdminService.changeAgencyType(AGENCY_ID, new AgencyTypeRequestDTO().agencyType(TEAM_AGENCY));
 
-    verify(caseSharingChangeRecorder).recordIfEffectiveModelChanged(
-        agency.getId(), agency.getTenantId(), null, false, null, true,
-        de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_TYPE);
+    assertThat(agency.isTeamAgency(), is(true));
+    org.mockito.Mockito.verifyNoInteractions(caseSharingChangeRecorder);
   }
 
   @Test

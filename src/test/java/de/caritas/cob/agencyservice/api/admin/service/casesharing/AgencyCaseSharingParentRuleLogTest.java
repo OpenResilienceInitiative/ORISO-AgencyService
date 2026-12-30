@@ -70,7 +70,7 @@ class AgencyCaseSharingParentRuleLogTest {
 
   @Test
   void oneRow_When_TheTraegersRuleMovedACentreWithoutAnOwnMode() {
-    centre(null, false);
+    centre(null);
     seen(CASE_HANDOVER);
     traeger(CaseSharingMode.TEAM_COUNSELLING, PermissionPolicyMode.SUGGESTED);
 
@@ -81,7 +81,7 @@ class AgencyCaseSharingParentRuleLogTest {
 
   @Test
   void oneRow_When_ARequirementOverridesTheCentresOwnMode() {
-    centre(NONE, false);
+    centre(NONE);
     seen(NONE);
     traeger(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.ENFORCED);
 
@@ -92,7 +92,7 @@ class AgencyCaseSharingParentRuleLogTest {
 
   @Test
   void oneRow_When_ALiftedRequirementLetsTheCentreFallBackToItsOwnMode() {
-    centre(NONE, false);
+    centre(NONE);
     seen(CASE_HANDOVER);
     traeger(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.SUGGESTED);
 
@@ -103,7 +103,7 @@ class AgencyCaseSharingParentRuleLogTest {
 
   @Test
   void noRowAndNoLock_When_TheModelIsTheOneLastSeen() {
-    centre(null, false);
+    centre(null);
     seen(CASE_HANDOVER);
     traeger(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.SUGGESTED);
 
@@ -115,7 +115,7 @@ class AgencyCaseSharingParentRuleLogTest {
 
   @Test
   void noRow_When_ASuggestedRuleChangesButTheCentreHasItsOwnMode() {
-    centre(NONE, false);
+    centre(NONE);
     seen(NONE);
     traeger(CaseSharingMode.TEAM_COUNSELLING, PermissionPolicyMode.SUGGESTED);
 
@@ -127,7 +127,7 @@ class AgencyCaseSharingParentRuleLogTest {
   /** Nothing is known to have changed for a centre that is seen for the first time. */
   @Test
   void onlyRemembersTheModel_When_TheCentreIsSeenForTheFirstTime() {
-    centre(null, false);
+    centre(null);
     traeger(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED);
 
     job.run();
@@ -139,7 +139,7 @@ class AgencyCaseSharingParentRuleLogTest {
   /** A stored model this version does not know must not stop the run for every centre. */
   @Test
   void treatsTheCentreAsNew_When_ItsStoredModelIsUnreadable() {
-    centre(null, false);
+    centre(null);
     var unreadable = org.mockito.Mockito.mock(AgencyCaseSharingState.class);
     when(unreadable.getAgencyId()).thenReturn(AGENCY_ID);
     when(unreadable.getMode()).thenReturn(null);
@@ -156,7 +156,7 @@ class AgencyCaseSharingParentRuleLogTest {
   /** The centre's own change wrote its row and the remembered model while this run was reading. */
   @Test
   void noSecondRow_When_TheCentresOwnChangeIsAlreadyLogged() {
-    centre(null, false);
+    centre(null);
     when(states.findAll())
         .thenReturn(List.of(new AgencyCaseSharingState(AGENCY_ID, CASE_HANDOVER)));
     when(states.findLockedById(AGENCY_ID))
@@ -172,7 +172,7 @@ class AgencyCaseSharingParentRuleLogTest {
   /** Resolving without the Träger would report changes that did not happen. */
   @Test
   void leavesTheCentreAlone_When_ItsTraegerCannotBeRead() {
-    centre(NONE, false);
+    centre(NONE);
     seen(CASE_HANDOVER);
     when(tenantService.getRestrictedTenantDataByTenantIds(any()))
         .thenThrow(new IllegalStateException("TenantService unavailable"));
@@ -186,7 +186,7 @@ class AgencyCaseSharingParentRuleLogTest {
 
   @Test
   void leavesTheCentreAlone_When_ItsTraegerIsMissingFromTheAnswer() {
-    centre(NONE, false);
+    centre(NONE);
     seen(CASE_HANDOVER);
     when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of());
 
@@ -197,12 +197,12 @@ class AgencyCaseSharingParentRuleLogTest {
 
   @Test
   void aFailingCentreDoesNotStopTheOthers() {
-    var broken = input(8L, "{broken", false);
-    var fine = input(AGENCY_ID, "own:none", false);
+    var broken = input(8L, "{broken");
+    var fine = input(AGENCY_ID, "own:none");
     when(agencies.findCaseSharingInputs()).thenReturn(List.of(broken, fine));
     when(settings.toSettings("{broken")).thenThrow(new IllegalArgumentException("unreadable"));
     when(settings.toSettings("own:none")).thenReturn(new Settings().caseSharingMode(NONE));
-    locked(AGENCY_ID, "own:none", false);
+    locked(AGENCY_ID, "own:none");
     seen(CASE_HANDOVER);
     traeger(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.SUGGESTED);
 
@@ -211,19 +211,20 @@ class AgencyCaseSharingParentRuleLogTest {
     verify(recorder).recordParentPolicyChange(AGENCY_ID, TENANT_ID, CASE_HANDOVER, NONE);
   }
 
-  private void centre(AgencyCaseSharingMode ownMode, boolean teamAgency) {
+  private void centre(AgencyCaseSharingMode ownMode) {
     var json = "own:" + ownMode;
-    when(agencies.findCaseSharingInputs()).thenReturn(List.of(input(AGENCY_ID, json, teamAgency)));
+    when(agencies.findCaseSharingInputs()).thenReturn(List.of(input(AGENCY_ID, json)));
     lenient().when(settings.toSettings(json)).thenReturn(new Settings().caseSharingMode(ownMode));
-    locked(AGENCY_ID, json, teamAgency);
+    locked(AGENCY_ID, json);
   }
 
-  private void locked(long id, String json, boolean teamAgency) {
+  private void locked(long id, String json) {
     var agency = new Agency();
     agency.setId(id);
     agency.setTenantId(TENANT_ID);
     agency.setSettings(json);
-    agency.setTeamAgency(teamAgency);
+    // ORISO-TenantService#374: the old flag has no effect on the model, so no row comes from it.
+    agency.setTeamAgency(true);
     lenient().when(agencies.findLockedById(id)).thenReturn(Optional.of(agency));
   }
 
@@ -245,7 +246,7 @@ class AgencyCaseSharingParentRuleLogTest {
         .thenReturn(List.of(tenant));
   }
 
-  private static CaseSharingInput input(long id, String json, boolean teamAgency) {
+  private static CaseSharingInput input(long id, String json) {
     return new CaseSharingInput() {
       @Override
       public Long getId() {
@@ -260,11 +261,6 @@ class AgencyCaseSharingParentRuleLogTest {
       @Override
       public String getSettings() {
         return json;
-      }
-
-      @Override
-      public boolean isTeamAgency() {
-        return teamAgency;
       }
     };
   }

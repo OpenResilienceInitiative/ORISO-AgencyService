@@ -6,7 +6,10 @@ public enum AgencyCaseSharingChangeSource {
   AGENCY_CREATED,
   /** The centre's own {@code settings.caseSharingMode} was changed in the agency settings. */
   AGENCY_SETTINGS,
-  /** The centre's {@code teamAgency} flag was changed via the agency type. */
+  /**
+   * The centre's {@code teamAgency} flag was changed via the agency type. Only in existing rows: the
+   * flag no longer decides the model (ORISO-TenantService#374).
+   */
   AGENCY_TYPE,
   /**
    * The centre was not touched: a rule of its Träger or of the platform changed (a choice, a new

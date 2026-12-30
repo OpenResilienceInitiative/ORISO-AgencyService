@@ -68,7 +68,6 @@ class AgencyCaseSharingStateRepositoryTest {
     assertThat(mine).hasSize(1);
     assertThat(mine.get(0).getTenantId()).isEqualTo(3L);
     assertThat(mine.get(0).getSettings()).isEqualTo("{\"caseSharingMode\":\"NONE\"}");
-    assertThat(mine.get(0).isTeamAgency()).isTrue();
   }
 
   private Agency persistAgency(

@@ -5,7 +5,6 @@ import static de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE;
 import static de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING;
 import static de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_CREATED;
 import static de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_SETTINGS;
-import static de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_TYPE;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
@@ -58,9 +57,9 @@ class AgencyCaseSharingChangeRecorderTest {
   }
 
   @Test
-  void noRowAndNoTenantCall_When_NeitherOwnModeNorTeamAgencyChanged() {
+  void noRowAndNoTenantCall_When_TheOwnModeIsUnchanged() {
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, NONE, true, NONE, true, AGENCY_SETTINGS);
+        AGENCY_ID, TENANT_ID, NONE, NONE, AGENCY_SETTINGS);
 
     verifyNoInteractions(tenantService, repository);
   }
@@ -72,7 +71,7 @@ class AgencyCaseSharingChangeRecorderTest {
     final var before = LocalDateTime.now(ZoneOffset.UTC).minusSeconds(1);
 
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, null, false, TEAM_COUNSELLING, false, AGENCY_SETTINGS);
+        AGENCY_ID, TENANT_ID, null, TEAM_COUNSELLING, AGENCY_SETTINGS);
 
     var row = savedRow();
     assertThat(row.getAgencyId()).isEqualTo(AGENCY_ID);
@@ -94,32 +93,7 @@ class AgencyCaseSharingChangeRecorderTest {
 
     // Unset own mode under a Traeger with case handover already resolves to case handover.
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, null, false, CASE_HANDOVER, false, AGENCY_SETTINGS);
-
-    verify(repository, never()).save(any());
-  }
-
-  @Test
-  void oneRow_When_TypeChangeFlipsTheEffectiveModel() {
-    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID))
-        .thenReturn(tenant(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED));
-
-    recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, null, false, null, true, AGENCY_TYPE);
-
-    var row = savedRow();
-    assertThat(row.getPreviousModel()).isEqualTo("NONE");
-    assertThat(row.getNewModel()).isEqualTo("TEAM_COUNSELLING");
-    assertThat(row.getSource()).isEqualTo(AGENCY_TYPE);
-  }
-
-  @Test
-  void noRow_When_TypeChangeIsHiddenByTheCentresOwnMode() {
-    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID))
-        .thenReturn(tenant(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED));
-
-    recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, NONE, false, NONE, true, AGENCY_TYPE);
+        AGENCY_ID, TENANT_ID, null, CASE_HANDOVER, AGENCY_SETTINGS);
 
     verify(repository, never()).save(any());
   }
@@ -130,7 +104,7 @@ class AgencyCaseSharingChangeRecorderTest {
         .thenReturn(tenant(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.ENFORCED));
 
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, TEAM_COUNSELLING, false, AGENCY_SETTINGS);
+        AGENCY_ID, TENANT_ID, CASE_HANDOVER, TEAM_COUNSELLING, AGENCY_SETTINGS);
 
     verify(repository, never()).save(any());
   }
@@ -141,7 +115,7 @@ class AgencyCaseSharingChangeRecorderTest {
         .thenThrow(new RestClientException("TenantService down"));
 
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, NONE, false, AGENCY_SETTINGS);
+        AGENCY_ID, TENANT_ID, CASE_HANDOVER, NONE, AGENCY_SETTINGS);
 
     var row = savedRow();
     assertThat(row.getPreviousModel()).isEqualTo("CASE_HANDOVER");
@@ -153,24 +127,11 @@ class AgencyCaseSharingChangeRecorderTest {
     when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
 
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, null, true, NONE, true, AGENCY_SETTINGS);
+        AGENCY_ID, TENANT_ID, null, NONE, AGENCY_SETTINGS);
 
     var row = savedRow();
     assertThat(row.getPreviousModel()).isEqualTo("CASE_HANDOVER");
     assertThat(row.getNewModel()).isEqualTo("NONE");
-  }
-
-  @Test
-  void noRow_When_TenantDataFailsAndOnlyTeamAgencyChanged() {
-    // Without tenant data the resolver assumes a Traeger with case handover, under which
-    // teamAgency does not count; the documented fallback therefore records no type change.
-    when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID))
-        .thenThrow(new RestClientException("TenantService down"));
-
-    recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, null, false, null, true, AGENCY_TYPE);
-
-    verify(repository, never()).save(any());
   }
 
   @Test
@@ -181,7 +142,7 @@ class AgencyCaseSharingChangeRecorderTest {
         .thenThrow(new IllegalStateException("no request scope"));
 
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, NONE, false, AGENCY_SETTINGS);
+        AGENCY_ID, TENANT_ID, CASE_HANDOVER, NONE, AGENCY_SETTINGS);
 
     var row = savedRow();
     assertThat(row.getChangedByUserId()).isNull();
@@ -198,7 +159,7 @@ class AgencyCaseSharingChangeRecorderTest {
     when(authenticatedUser.getUserId()).thenReturn("technical-subject");
     when(authenticatedUser.getDisplayName()).thenReturn(null);
 
-    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE);
 
     var row = savedRow();
     assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.SYSTEM);
@@ -211,7 +172,7 @@ class AgencyCaseSharingChangeRecorderTest {
     when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID)).thenReturn(null);
     when(authenticatedUser.getUserId()).thenReturn(" ");
 
-    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE);
 
     var row = savedRow();
     assertThat(row.getChangedByKind()).isEqualTo(AgencyCaseSharingChangeActorKind.UNKNOWN);
@@ -224,7 +185,7 @@ class AgencyCaseSharingChangeRecorderTest {
     when(authenticatedUser.getDisplayName()).thenReturn(null);
 
     recorder.recordIfEffectiveModelChanged(
-        AGENCY_ID, TENANT_ID, CASE_HANDOVER, false, NONE, false, AGENCY_SETTINGS);
+        AGENCY_ID, TENANT_ID, CASE_HANDOVER, NONE, AGENCY_SETTINGS);
 
     var row = savedRow();
     assertThat(row.getChangedByUserId()).isEqualTo("user-1");
@@ -239,13 +200,13 @@ class AgencyCaseSharingChangeRecorderTest {
     when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID))
         .thenReturn(tenant(CaseSharingMode.NONE, PermissionPolicyMode.SUGGESTED));
 
-    recorder.recordCreation(AGENCY_ID, TENANT_ID, null, true);
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, null);
 
     var row = savedRow();
     assertThat(row.getAgencyId()).isEqualTo(AGENCY_ID);
     assertThat(row.getTenantId()).isEqualTo(TENANT_ID);
     assertThat(row.getPreviousModel()).isNull();
-    assertThat(row.getNewModel()).isEqualTo("TEAM_COUNSELLING");
+    assertThat(row.getNewModel()).isEqualTo("NONE");
     assertThat(row.getSource()).isEqualTo(AGENCY_CREATED);
     assertThat(row.getChangedByDisplayName()).isEqualTo("Erika Musterfrau");
     assertThat(row.getChangedByName()).isNull();
@@ -256,7 +217,7 @@ class AgencyCaseSharingChangeRecorderTest {
     when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID))
         .thenReturn(tenant(CaseSharingMode.CASE_HANDOVER, PermissionPolicyMode.ENFORCED));
 
-    recorder.recordCreation(AGENCY_ID, TENANT_ID, TEAM_COUNSELLING, true);
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, TEAM_COUNSELLING);
 
     assertThat(savedRow().getNewModel()).isEqualTo("CASE_HANDOVER");
   }
@@ -266,7 +227,7 @@ class AgencyCaseSharingChangeRecorderTest {
     when(tenantService.getRestrictedTenantDataForPermissionPolicies(TENANT_ID))
         .thenThrow(new RestClientException("TenantService down"));
 
-    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE);
 
     var row = savedRow();
     assertThat(row.getPreviousModel()).isNull();
@@ -317,7 +278,7 @@ class AgencyCaseSharingChangeRecorderTest {
   /** #2056: so the parent rule job never reports a change that is already in the log. */
   @Test
   void everyRow_Should_AlsoRememberTheCentresNewModel() {
-    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE, false);
+    recorder.recordCreation(AGENCY_ID, TENANT_ID, NONE);
 
     verify(states).remember(AGENCY_ID, NONE);
   }

@@ -775,7 +775,7 @@ public class AgencyService {
     if (settings == null) {
       settings = new Settings();
     }
-    AgencyCaseSharingResolver.applyTo(settings, agency.isTeamAgency(), tenantData);
+    AgencyCaseSharingResolver.applyTo(settings, tenantData);
     return settings;
   }
 
@@ -804,7 +804,6 @@ public class AgencyService {
     return AgencyCaseSharingResolver.isTeamCounselling(
         AgencyCaseSharingResolver.resolve(
             agencySettingsService.toSettings(agency.getSettings()),
-            agency.isTeamAgency(),
             // like isTenantInactive: an agency without a tenant has no Traeger to inherit from
             agency.getTenantId() == null ? null : ownTenant.apply(agency)));
   }
