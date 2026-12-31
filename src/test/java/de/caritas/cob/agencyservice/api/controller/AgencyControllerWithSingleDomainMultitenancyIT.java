@@ -2,6 +2,7 @@ package de.caritas.cob.agencyservice.api.controller;
 
 import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_AGENCIES_WITH_IDS;
 import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_LIST_OF_AGENCIES;
+import static de.caritas.cob.agencyservice.testHelper.PathConstants.PATH_GET_LIST_OF_AGENCIES_BY_TENANT;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
@@ -172,4 +173,36 @@ class AgencyControllerWithSingleDomainMultitenancyIT {
         .andExpect(jsonPath("$", hasSize(1)));
   }
 
+  /**
+   * ORISO-Frontend#3066: an advice seeker registered with one Träger asks for a further centre. The
+   * request may go to any Träger, so the search offers the centres of every one of them, as the
+   * registration does.
+   */
+  @Test
+  @Sql(scripts = {"/database/AgencyDatabase.sql", "/setTenants.sql"}, statements = {
+      "INSERT INTO AGENCY_TOPIC (ID, AGENCY_ID, TOPIC_ID, CREATE_DATE, UPDATE_DATE) "
+          + "VALUES (17340, 1734, 77, '2026-12-11 10:00:00', '2026-12-11 10:00:00')",
+      "INSERT INTO AGENCY_POSTCODE_RANGE (ID, TENANT_ID, AGENCY_ID, POSTCODE_FROM, POSTCODE_TO, "
+          + "CREATE_DATE, UPDATE_DATE) VALUES (99734, 2, 1734, '99999', '99999', "
+          + "'2026-12-11 10:00:00', '2026-12-11 10:00:00')"})
+  void getTenantAgencies_Should_FindTheCentreOfAnotherTenant_When_SingleDomain() throws Exception {
+    when(tenantControllerApi.getRestrictedTenantDataBySubdomain("app", null))
+        .thenReturn(new RestrictedTenantDTO().id(1L));
+    TenantContext.setCurrentTenant(1L);
+    try {
+      mvc.perform(get(PATH_GET_LIST_OF_AGENCIES_BY_TENANT + "?postcode=99999&topicId=77")
+              .with(org.springframework.security.test.web.servlet.request
+                  .SecurityMockMvcRequestPostProcessors.jwt()
+                  .jwt(token -> token.subject("asker").claim("tenantId", 1L))
+                  .authorities(() -> de.caritas.cob.agencyservice.api.authorization.Authority
+                      .AuthorityValue.SEARCH_AGENCIES_WITHIN_TENANT))
+              .accept(MediaType.APPLICATION_JSON))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$", hasSize(1)))
+          .andExpect(jsonPath("$[0].id").value(1734))
+          .andExpect(jsonPath("$[0].tenantId").value(2));
+    } finally {
+      TenantContext.clear();
+    }
+  }
 }
