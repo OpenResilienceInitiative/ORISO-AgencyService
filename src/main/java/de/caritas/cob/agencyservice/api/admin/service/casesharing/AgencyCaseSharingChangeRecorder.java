@@ -7,6 +7,7 @@ import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseS
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeActorKind;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository;
 import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource;
+import de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingStateRepository;
 import de.caritas.cob.agencyservice.api.service.TenantService;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.tenantservice.generated.web.model.RestrictedTenantDTO;
@@ -28,19 +29,22 @@ import org.springframework.stereotype.Service;
  * <ul>
  *   <li>A new centre gets one creation row ({@code AGENCY_CREATED}, no previous model) with the
  *       effective model it starts with, in the creation transaction.
- *   <li>Nothing is computed unless the centre's own {@code caseSharingMode} or its {@code
- *       teamAgency} flag actually changed, so every other update makes no extra tenant call.
+ *   <li>Nothing is computed unless the centre's own {@code caseSharingMode} actually changed, so
+ *       every other update makes no extra tenant call. The {@code teamAgency} flag has no effect on
+ *       the model.
  *   <li>The effective model before and after comes from {@link AgencyCaseSharingResolver#resolve}
  *       with the tenant's restricted data, exactly as the Admin read does. One row is written only
  *       if it differs. The caller's transaction carries the row.
  *   <li><b>Fallback without tenant data:</b> if TenantService cannot deliver the tenant, both
  *       values are resolved with {@code tenant = null}. The resolver then treats the Träger as
  *       "case handover, not enforced": the centre's own mode decides, and without one the model is
- *       case handover. Consequences: (a) a change of the own mode is recorded even if a Träger
- *       requirement, unknown at that moment, kept the effective model unchanged; (b) a change of
- *       only {@code teamAgency} resolves to the same model before and after, so it is not
- *       recorded. A warning is logged in both cases, and the save of the centre never fails
- *       because of this log.
+ *       case handover. Consequence: a change of the own mode is recorded even if a Träger
+ *       requirement, unknown at that moment, kept the effective model unchanged. A warning is
+ *       logged, and the save of the centre never fails because of this log.
+ *   <li><b>Fallback and the last seen model (ORISO-UserService#2056):</b> a row written without
+ *       tenant data also sets the last seen model to its fallback value. If that value was wrong,
+ *       {@link AgencyCaseSharingParentRuleLog} writes a {@code PARENT_POLICY} row on its next run
+ *       that brings the log back to the model that really applies.
  *   <li><b>Actor (ORISO-Admin#1368):</b> the display name ({@link
  *       de.caritas.cob.agencyservice.api.util.ActorDisplayName}, never the login) and whether a
  *       person or the system acted. The row stays atomic with the change it records, so the name
@@ -57,6 +61,7 @@ public class AgencyCaseSharingChangeRecorder {
   static final int NAME_MAX_LENGTH = 255;
 
   private final @NonNull AgencyCaseSharingChangeRepository repository;
+  private final @NonNull AgencyCaseSharingStateRepository states;
   private final @NonNull TenantService tenantService;
   private final @NonNull AuthenticatedUser authenticatedUser;
 
@@ -66,25 +71,21 @@ public class AgencyCaseSharingChangeRecorder {
    * @param agencyId the centre
    * @param tenantId the centre's tenant (Träger), may be null in single-tenant mode
    * @param ownBefore the centre's own mode before the save, null = not set
-   * @param teamAgencyBefore {@code teamAgency} before the save
    * @param ownAfter the centre's own mode after the save, null = not set
-   * @param teamAgencyAfter {@code teamAgency} after the save
    * @param source what was changed
    */
   public void recordIfEffectiveModelChanged(
       Long agencyId,
       Long tenantId,
       AgencyCaseSharingMode ownBefore,
-      boolean teamAgencyBefore,
       AgencyCaseSharingMode ownAfter,
-      boolean teamAgencyAfter,
       AgencyCaseSharingChangeSource source) {
-    if (ownBefore == ownAfter && teamAgencyBefore == teamAgencyAfter) {
+    if (ownBefore == ownAfter) {
       return;
     }
     var tenant = tenantOrNull(agencyId, tenantId);
-    var previous = effective(ownBefore, teamAgencyBefore, tenant);
-    var next = effective(ownAfter, teamAgencyAfter, tenant);
+    var previous = effective(ownBefore, tenant);
+    var next = effective(ownAfter, tenant);
     if (Objects.equals(previous, next)) {
       return;
     }
@@ -98,17 +99,31 @@ public class AgencyCaseSharingChangeRecorder {
    * @param agencyId the new centre
    * @param tenantId its tenant (Träger), may be null in single-tenant mode
    * @param ownMode the centre's own mode at creation, null = not set
-   * @param teamAgency {@code teamAgency} at creation
    */
-  public void recordCreation(
-      Long agencyId, Long tenantId, AgencyCaseSharingMode ownMode, boolean teamAgency) {
+  public void recordCreation(Long agencyId, Long tenantId, AgencyCaseSharingMode ownMode) {
     var tenant = tenantOrNull(agencyId, tenantId);
-    save(agencyId, tenantId, null, effective(ownMode, teamAgency, tenant),
+    save(agencyId, tenantId, null, effective(ownMode, tenant),
         AgencyCaseSharingChangeSource.AGENCY_CREATED);
   }
 
+  /**
+   * Writes the row of a change that came from the Träger or platform (ORISO-UserService#2056):
+   * the centre was not touched, its effective model moved from {@code previous} to {@code next}.
+   * Called by {@link AgencyCaseSharingParentRuleLog} outside a request, so the actor is the
+   * system.
+   */
+  public void recordParentPolicyChange(
+      Long agencyId, Long tenantId, AgencyCaseSharingMode previous, AgencyCaseSharingMode next) {
+    save(agencyId, tenantId, previous, next, AgencyCaseSharingChangeSource.PARENT_POLICY);
+  }
+
+  /**
+   * Every row also sets the centre's last seen model, in the same transaction, so {@link
+   * AgencyCaseSharingParentRuleLog} never reports a change that is already in the log.
+   */
   private void save(Long agencyId, Long tenantId, AgencyCaseSharingMode previous,
       AgencyCaseSharingMode next, AgencyCaseSharingChangeSource source) {
+    states.remember(agencyId, next);
     repository.save(
         AgencyCaseSharingChange.builder()
             .agencyId(agencyId)
@@ -125,8 +140,8 @@ public class AgencyCaseSharingChangeRecorder {
   }
 
   private static AgencyCaseSharingMode effective(
-      AgencyCaseSharingMode own, boolean teamAgency, RestrictedTenantDTO tenant) {
-    return AgencyCaseSharingResolver.resolve(new Settings().caseSharingMode(own), teamAgency, tenant)
+      AgencyCaseSharingMode own, RestrictedTenantDTO tenant) {
+    return AgencyCaseSharingResolver.resolve(new Settings().caseSharingMode(own), tenant)
         .getValue();
   }
 

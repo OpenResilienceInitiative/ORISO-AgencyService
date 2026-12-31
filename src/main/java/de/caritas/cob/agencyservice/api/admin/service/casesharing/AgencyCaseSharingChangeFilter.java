@@ -156,8 +156,10 @@ public record AgencyCaseSharingChangeFilter(
       case "AGENCY_CREATED" -> AgencyCaseSharingChangeSource.AGENCY_CREATED;
       case "AGENCY_SETTINGS" -> AgencyCaseSharingChangeSource.AGENCY_SETTINGS;
       case "AGENCY_TYPE" -> AgencyCaseSharingChangeSource.AGENCY_TYPE;
+      case "PARENT_POLICY" -> AgencyCaseSharingChangeSource.PARENT_POLICY;
       default -> throw new BadRequestException(
-          "Unknown log type; allowed: AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE");
+          "Unknown log type; allowed: AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE,"
+              + " PARENT_POLICY");
     };
   }
 

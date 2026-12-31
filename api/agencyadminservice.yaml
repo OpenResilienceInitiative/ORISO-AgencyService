@@ -466,8 +466,8 @@ paths:
           in: query
           description: >-
             Typ: only changes of these sources. Repeat the parameter and/or separate values with
-            commas; case-insensitive. Allowed: AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE. An
-            unknown value is rejected with 400.
+            commas; case-insensitive. Allowed: AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE,
+            PARENT_POLICY. An unknown value is rejected with 400.
           required: false
           style: form
           explode: true
@@ -3757,8 +3757,11 @@ components:
           description: >-
             AGENCY_CREATED = the centre was created, newModel is the model it started with and
             previousModel is null; AGENCY_SETTINGS = the centre's own case sharing mode was
-            changed; AGENCY_TYPE = the centre's team agency flag was changed
-          enum: [AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE]
+            changed; AGENCY_TYPE = the centre's team agency flag was changed (existing entries only);
+            PARENT_POLICY = a rule of the Traeger or platform changed and the centre's model
+            followed, noticed and written by the system. An open list: a client must show a value
+            it does not know as it is, so a new source is not a breaking change.
+          x-extensible-enum: [AGENCY_CREATED, AGENCY_SETTINGS, AGENCY_TYPE, PARENT_POLICY]
 
     AgencyCaseSharingChangeActorKind:
       type: string

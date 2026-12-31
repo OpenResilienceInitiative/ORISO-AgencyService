@@ -54,6 +54,7 @@ import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopic;
 import de.caritas.cob.agencyservice.api.repository.agencytopic.AgencyTopicRepository;
 import de.caritas.cob.agencyservice.api.service.AppointmentService;
 import de.caritas.cob.agencyservice.api.service.AgencyService;
+import de.caritas.cob.agencyservice.api.tenant.TenantContext;
 import de.caritas.cob.agencyservice.api.util.AuthenticatedUser;
 import de.caritas.cob.agencyservice.api.util.JsonConverter;
 import java.util.List;
@@ -247,7 +248,7 @@ class AgencyAdminServiceTest {
     agencyAdminService.createAgency(agencyDTO);
 
     verify(caseSharingChangeRecorder).recordCreation(agency.getId(), agency.getTenantId(),
-        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE, true);
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE);
   }
 
   @Test
@@ -298,6 +299,36 @@ class AgencyAdminServiceTest {
     // then: save and guard both ran through the shared creation transaction
     verify(agencyCreationTransaction).execute(any());
     verify(agencyIdAllocationService).guardAssignmentAgainstOpenReservations(agency.getId());
+  }
+
+  @Test
+  void createAgency_Should_PersistNullTenantId_When_NoTenantClaimAndNoTenantContext() {
+    verifyTenantSelectionWithoutTenantClaim(null);
+  }
+
+  @Test
+  void createAgency_Should_PreserveSelectedTenant_When_NoTenantClaimAndNoTenantContext() {
+    verifyTenantSelectionWithoutTenantClaim(7L);
+  }
+
+  private void verifyTenantSelectionWithoutTenantClaim(Long selectedTenantId) {
+    when(authenticatedUser.getTenantId()).thenReturn(null);
+    TenantContext.clear();
+    var agency = this.easyRandom.nextObject(Agency.class);
+    agency.setCounsellingRelations(null);
+    agency.setDataProtectionOfficerContactData(null);
+    clearDataProtection(agency);
+    var agencyDTO = this.easyRandom.nextObject(AgencyDTO.class);
+    agencyDTO.setConsultingType(1);
+    agencyDTO.setDataProtection(new DataProtectionDTO());
+    agencyDTO.setTenantId(selectedTenantId);
+    agencyDTO.setReservedAgencyId(null);
+    when(agencyRepository.save(any())).thenReturn(agency);
+
+    agencyAdminService.createAgency(agencyDTO);
+
+    verify(agencyRepository).save(agencyArgumentCaptor.capture());
+    assertThat(agencyArgumentCaptor.getValue().getTenantId(), is(selectedTenantId));
   }
 
   @Test
@@ -881,8 +912,8 @@ class AgencyAdminServiceTest {
 
     verify(caseSharingChangeRecorder).recordIfEffectiveModelChanged(
         agency.getId(), agency.getTenantId(),
-        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER, false,
-        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING, true,
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.CASE_HANDOVER,
+        de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING,
         de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_SETTINGS);
   }
 
@@ -976,8 +1007,7 @@ class AgencyAdminServiceTest {
         () -> agencyAdminService.updateAgency(AGENCY_ID, update));
 
     verify(caseSharingChangeRecorder, never()).recordIfEffectiveModelChanged(
-        any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean(), any(),
-        org.mockito.ArgumentMatchers.anyBoolean(), any());
+        any(), any(), any(), any(), any());
   }
 
   @Test
@@ -992,16 +1022,15 @@ class AgencyAdminServiceTest {
   }
 
   @Test
-  void changeAgencyType_Should_passTeamAgencyBeforeAndAfterToTheChangeLog() {
+  void changeAgencyType_Should_notTouchTheCaseSharingLog() {
     var agency = this.easyRandom.nextObject(Agency.class);
     agency.setTeamAgency(false);
     when(agencyRepository.findById(AGENCY_ID)).thenReturn(Optional.of(agency));
 
     agencyAdminService.changeAgencyType(AGENCY_ID, new AgencyTypeRequestDTO().agencyType(TEAM_AGENCY));
 
-    verify(caseSharingChangeRecorder).recordIfEffectiveModelChanged(
-        agency.getId(), agency.getTenantId(), null, false, null, true,
-        de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeSource.AGENCY_TYPE);
+    assertThat(agency.isTeamAgency(), is(true));
+    org.mockito.Mockito.verifyNoInteractions(caseSharingChangeRecorder);
   }
 
   @Test
@@ -1021,7 +1050,10 @@ class AgencyAdminServiceTest {
         de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChangeRepository.class);
     ReflectionTestUtils.setField(agencyAdminService, "caseSharingChangeRecorder",
         new de.caritas.cob.agencyservice.api.admin.service.casesharing.AgencyCaseSharingChangeRecorder(
-            changeRepository, tenantService, authenticatedUser));
+            changeRepository,
+            mock(de.caritas.cob.agencyservice.api.repository.casesharingchange
+                .AgencyCaseSharingStateRepository.class),
+            tenantService, authenticatedUser));
     var changeCaptor = ArgumentCaptor.forClass(
         de.caritas.cob.agencyservice.api.repository.casesharingchange.AgencyCaseSharingChange.class);
 

@@ -184,9 +184,9 @@ class AgencyAdminControlsServiceTest {
                 de.caritas.cob.agencyservice.tenantservice.generated.web.model.CaseSharingMode.NONE,
                 PermissionPolicyMode.SUGGESTED));
 
-    var result = service.enrichSettingsWithAgencyAdminControls(new Settings(), 8L, true);
+    var result = service.enrichSettingsWithAgencyAdminControls(new Settings(), 8L);
 
     assertThat(result.getCaseSharing().getValue())
-        .isEqualTo(de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.TEAM_COUNSELLING);
+        .isEqualTo(de.caritas.cob.agencyservice.api.model.AgencyCaseSharingMode.NONE);
   }
 }

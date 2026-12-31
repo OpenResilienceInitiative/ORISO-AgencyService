@@ -25,11 +25,16 @@ public record ResolvedLegalText(
   }
 
   /**
-   * The platform operator's text never stands in for a centre's missing one (ORISO-Frontend#3068):
-   * it belongs in the platform footer only.
+   * Only a text the centre published itself, at the Fachbereich or the Beratungsstelle level. A
+   * text of the Träger or the platform operator never stands in for a centre's missing one
+   * (ORISO-Frontend#3068): the platform's belongs in the platform footer, and a Träger text counts
+   * only once the centre has adopted and published it, which stores it at the centre's level.
    */
-  public ResolvedLegalText withoutPlatformText() {
-    return sourceLevel == LegalTextSourceLevel.PLATFORM ? none() : this;
+  public ResolvedLegalText centreTextOnly() {
+    return sourceLevel == LegalTextSourceLevel.DEPARTMENT
+            || sourceLevel == LegalTextSourceLevel.AGENCY
+        ? this
+        : none();
   }
 
   public boolean isPresent() {

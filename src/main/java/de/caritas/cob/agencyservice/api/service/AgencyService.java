@@ -776,7 +776,7 @@ public class AgencyService {
     if (settings == null) {
       settings = new Settings();
     }
-    AgencyCaseSharingResolver.applyTo(settings, agency.isTeamAgency(), tenantData);
+    AgencyCaseSharingResolver.applyTo(settings, tenantData);
     return settings;
   }
 
@@ -805,7 +805,6 @@ public class AgencyService {
     return AgencyCaseSharingResolver.isTeamCounselling(
         AgencyCaseSharingResolver.resolve(
             agencySettingsService.toSettings(agency.getSettings()),
-            agency.isTeamAgency(),
             // like isTenantInactive: an agency without a tenant has no Traeger to inherit from
             agency.getTenantId() == null ? null : ownTenant.apply(agency)));
   }
@@ -851,18 +850,17 @@ public class AgencyService {
    * association as {@code topicIds}. Publication version reads belong to the legal detail route.
    *
    * <p><b>Two flags, two questions — deliberately not the same predicate.</b> This public flag
-   * answers "is a data protection policy in force for this department at all", resolved across the
-   * whole ADR-021 ladder, because its consumer decides whether to offer the document to a
-   * help-seeker. Reporting "of its own" here is the defect CONTEXT-legal-documents records: a
-   * department returned {@code false} while {@code /legal} returned an inherited document, so the
-   * client hid a text that existed.
+   * answers "did the centre publish a data protection policy that applies to this department", at
+   * the Fachbereich or the Beratungsstelle level, because its consumer decides whether to offer
+   * "the centre's" document to a help-seeker. A text of the Träger or the platform never counts
+   * (ORISO-Frontend#3068). An agency-wide text does: reporting only "of the department's own" was
+   * the defect CONTEXT-legal-documents records, where a department returned {@code false} while
+   * {@code /legal} returned the agency-wide document and the client hid a text that existed.
    *
    * <p>The admin read (#259, ORISO-Admin#583) asks the opposite question — "who has <em>left</em>
    * the inherited text", i.e. who will not receive a correction to the agency-wide document — and
-   * therefore keeps {@link DepartmentLegalPublicationState}. Resolvability there would mark every
-   * department of an agency that has any agency-wide text, which is exactly the marker being
-   * useless. Neither predicate is a bug to be "fixed" into the other; both descriptions in the
-   * OpenAPI specs say which one they are.
+   * therefore keeps {@link DepartmentLegalPublicationState}. Neither predicate is a bug to be
+   * "fixed" into the other; both descriptions in the OpenAPI specs say which one they are.
    */
   private AgencyDepartmentDTO convertToAgencyDepartmentDTO(AgencyTopic agencyTopic,
       Agency agency, Function<Agency, RestrictedTenantDTO> ownTenant,
@@ -887,14 +885,9 @@ public class AgencyService {
   }
 
   /**
-   * Whether a data protection policy is in force for this department <b>at all</b>, wherever on the
-   * ADR-021 ladder it comes from.
-   *
-   * <p>Measured defect, fixed here (CONTEXT-legal-documents, "known traps"): this used to be
-   * computed from the department level only, while {@code DepartmentLegalService} already fell back
-   * to the agency-wide text. A department could therefore report {@code hasPublishedDpp: false}
-   * while {@code /legal} returned content, and a client trusting the flag hid a document that
-   * existed. Both now ask the same resolver, so the public flag cannot disagree with the public
+   * Whether the centre published a data protection policy that applies to this department, at the
+   * Fachbereich or the Beratungsstelle level. Asks the same resolver with the same rule as {@code
+   * DepartmentLegalService}, so the public flag cannot disagree with the public {@code /legal}
    * endpoint.
    *
    * <p>This is deliberately <b>not</b> {@link DepartmentLegalPublicationState}, which #259 uses for
@@ -903,14 +896,14 @@ public class AgencyService {
   private boolean hasPublishedDpp(AgencyTopic agencyTopic,
       Function<Agency, RestrictedTenantDTO> ownTenant, Supplier<RestrictedTenantDTO> mainTenant) {
     return legalTextInheritanceResolver.resolveDppForList(agencyTopic, ownTenant, mainTenant)
-        .withoutPlatformText().isPresent();
+        .centreTextOnly().isPresent();
   }
 
-  /** Same fix for the imprint half — an inherited imprint is reachable and must be reported so. */
+  /** The imprint half: the agency-wide imprint counts, a Träger or platform imprint does not. */
   private boolean hasPublishedImprint(AgencyTopic agencyTopic,
       Function<Agency, RestrictedTenantDTO> ownTenant, Supplier<RestrictedTenantDTO> mainTenant) {
     return legalTextInheritanceResolver.resolveImprintForList(agencyTopic, ownTenant, mainTenant)
-        .withoutPlatformText().isPresent();
+        .centreTextOnly().isPresent();
   }
 
   private DemographicsDTO getDemographics(Agency agency) {

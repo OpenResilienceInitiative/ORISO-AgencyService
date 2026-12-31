@@ -271,6 +271,29 @@ public class AgencyServiceTest {
         .extracting(POSTCODE).contains(POSTCODE);
   }
 
+  /** ORISO-TenantService#374, product decision of 2026-12-24: UserService opens no team case here. */
+  @Test
+  public void getAgencies_With_Ids_Should_ServeNoTeamCentre_When_TheTraegerHasCaseHandoverOff() {
+    Agency formerTeamCentre = LegallyReleasedAgency.builder().id(104L).name("Team for years")
+        .tenantId(14L).consultingTypeId(CONSULTING_TYPE_SUCHT).teamAgency(true).build();
+    ensureAgencyTopics(formerTeamCentre);
+    when(agencyRepository.findByIdIn(List.of(104L))).thenReturn(List.of(formerTeamCentre));
+    var noCaseSharing = new RestrictedTenantDTO(
+        java.util.Map.of("caseHandoverEnabled",
+            new de.caritas.cob.agencyservice.tenantservice.generated.web.model.BooleanPermissionPolicy()
+                .value(false)
+                .mode(de.caritas.cob.agencyservice.tenantservice.generated.web.model.PermissionPolicyMode.SUGGESTED)),
+        null, null).id(14L);
+    Mockito.lenient().when(tenantService.getRestrictedTenantDataByTenantId(14L)).thenReturn(noCaseSharing);
+    Mockito.lenient().when(tenantService.getRestrictedTenantDataByTenantIds(any())).thenReturn(List.of(noCaseSharing));
+    Mockito.lenient().when(tenantService.getRestrictedTenantDataForPermissionPolicies(14L)).thenReturn(noCaseSharing);
+
+    var served = agencyService.getAgencies(List.of(104L)).get(0);
+
+    assertEquals(Boolean.FALSE, served.getTeamAgency());
+    assertEquals("NONE", served.getSettings().getCaseSharing().getValue().getValue());
+  }
+
   @Test
   public void getListOfAgencies_Should_serveTheEffectiveTeamFlag_When_theCentreChoseACaseSharingMode()
       throws MissingConsultingTypeException {
@@ -362,6 +385,36 @@ public class AgencyServiceTest {
             Optional.empty());
 
     assertTrue(result.get(0).getDepartments().get(0).getHasPublishedDpp());
+  }
+
+  @Test
+  public void getListOfAgencies_Should_NotReportATextOfTheTraegerAsPublishedByTheCentre()
+      throws MissingConsultingTypeException {
+
+    // ORISO-Frontend#3068: the flags decide whether a client offers "the centre's" privacy policy
+    // and imprint. A text only the Träger wrote is not the centre's, so both stay false.
+    Agency agency = LegallyReleasedAgency.builder().id(100L).name("Zentrum").consultingTypeId(CONSULTING_TYPE_SUCHT)
+        .build();
+    AgencyTopic departmentWithoutCentreText = AgencyTopic.builder().agency(agency).topicId(1L).build();
+    ReflectionTestUtils.setField(agency, "agencyTopics", List.of(departmentWithoutCentreText));
+
+    when(legalTextInheritanceResolver.resolveDppForList(org.mockito.ArgumentMatchers.eq(departmentWithoutCentreText), any(), any()))
+        .thenReturn(resolved(LegalTextSourceLevel.TENANT));
+    when(legalTextInheritanceResolver.resolveImprintForList(org.mockito.ArgumentMatchers.eq(departmentWithoutCentreText), any(), any()))
+        .thenReturn(resolved(LegalTextSourceLevel.TENANT));
+
+    when(agencyRepository.searchWithoutTopic(VALID_POSTCODE, VALID_POSTCODE_LENGTH,
+        CONSULTING_TYPE_SUCHT, AGE, GENDER, COUNSELLING_RELATION, TENANT_ID))
+        .thenReturn(List.of(agency));
+    when(consultingTypeManager.getConsultingTypeSettings(Mockito.anyInt()))
+        .thenReturn(CONSULTING_TYPE_SETTINGS_WITH_WHITESPOT_AGENCY);
+
+    var result =
+        agencyService.getAgencies(Optional.of(VALID_POSTCODE), CONSULTING_TYPE_SUCHT,
+            Optional.empty());
+
+    assertEquals(Boolean.FALSE, result.get(0).getDepartments().get(0).getHasPublishedDpp());
+    assertEquals(Boolean.FALSE, result.get(0).getDepartments().get(0).getHasPublishedImprint());
   }
 
   @Test
